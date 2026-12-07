@@ -1,4 +1,4 @@
-import type { SonoraProject } from './types';
+import type { SonoraProject, Track, MidiNote } from './types';
 
 export function createStarterProject(): SonoraProject {
   const now = new Date().toISOString();
@@ -18,6 +18,45 @@ export function createStarterProject(): SonoraProject {
   ] };
 }
 
+export function parseProjectJson(raw: string): SonoraProject {
+  let value: unknown;
+  try { value = JSON.parse(raw); } catch { throw new Error('Plik nie zawiera poprawnego JSON.'); }
+  if (!isRecord(value) || value.schemaVersion !== 1) {
+    throw new Error('Nieobsługiwana wersja projektu. Oczekiwano schemaVersion: 1.');
+  }
+  if (typeof value.name !== 'string' || !value.name.trim()) throw new Error('Projekt musi mieć nazwę.');
+  if (typeof value.bpm !== 'number' || !Number.isFinite(value.bpm) || value.bpm < 20 || value.bpm > 300) {
+    throw new Error('Tempo projektu musi mieścić się w zakresie 20–300 BPM.');
+  }
+  if (!Array.isArray(value.tracks) || !value.tracks.every(isValidTrack)) {
+    throw new Error('Projekt zawiera nieprawidłową listę ścieżek lub nut MIDI.');
+  }
+  if (typeof value.createdAt !== 'string' || typeof value.updatedAt !== 'string') {
+    throw new Error('Brak prawidłowych znaczników czasu projektu.');
+  }
+  return value as unknown as SonoraProject;
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+function isValidNote(value: unknown): value is MidiNote {
+  if (!isRecord(value)) return false;
+  return typeof value.id === 'string' &&
+    typeof value.pitch === 'number' && Number.isInteger(value.pitch) && value.pitch >= 0 && value.pitch <= 127 &&
+    typeof value.start === 'number' && Number.isFinite(value.start) && value.start >= 0 &&
+    typeof value.duration === 'number' && Number.isFinite(value.duration) && value.duration > 0 &&
+    typeof value.velocity === 'number' && Number.isFinite(value.velocity) && value.velocity >= 1 && value.velocity <= 127;
+}
+function isValidTrack(value: unknown): value is Track {
+  if (!isRecord(value)) return false;
+  return typeof value.id === 'string' && typeof value.name === 'string' &&
+    (value.kind === 'instrument' || value.kind === 'audio') &&
+    typeof value.color === 'string' && typeof value.muted === 'boolean' &&
+    Array.isArray(value.notes) && value.notes.every(isValidNote) &&
+    (value.audioUrl === undefined || typeof value.audioUrl === 'string');
+}
+
 export function downloadProject(project: SonoraProject) {
   const payload = JSON.stringify({ ...project, updatedAt: new Date().toISOString() }, null, 2);
   downloadBlob(new Blob([payload], { type: 'application/json' }), `${safeName(project.name)}.sonora.json`);
@@ -27,7 +66,7 @@ export function downloadBlob(blob: Blob, filename: string) {
   const url = URL.createObjectURL(blob);
   const anchor = document.createElement('a');
   anchor.href = url; anchor.download = filename; anchor.click();
-  URL.revokeObjectURL(url);
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
 function safeName(value: string) { return value.trim().replace(/[^a-z0-9-_]+/gi, '-').replace(/^-|-$/g, '') || 'sonora-project'; }
