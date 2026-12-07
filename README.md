@@ -12,13 +12,13 @@ Early development. SONORA currently has a working desktop frontend build, projec
 - Versioned .sonora.json project save and validated open.
 - 16-step MIDI note editor and Standard MIDI File export.
 - Local audio import and playback preview.
-- Native Rust MIDI-to-WAV offline preview renderer, exposed through Tauri.
+- Native Rust multitrack MIDI-to-WAV offline renderer with per-track volume, equal-power pan, mute and solo, exposed through Tauri.
 - FastAPI backend with a provider-neutral generation contract.
 - GitHub Actions for desktop build, API tests, and Rust audio-engine tests.
 
 ## Native audio preview
 
-The Rust audio engine renders selected instrument-track notes to stereo 44.1 kHz / 16-bit PCM WAV. It applies BPM timing, note velocity, a simple oscillator tone, and attack/release envelope. Rendering is offline; this is not yet a real-time audio device engine, mixer, or plugin host.
+The Rust audio engine mixes instrument tracks into stereo 44.1 kHz / 16-bit PCM WAV. Each track has volume, equal-power pan, mute and solo controls. It applies BPM timing, note velocity, a simple oscillator tone, and attack/release envelope. Rendering is offline; this is not yet a real-time audio device engine or plugin host.
 
 Run its unit tests:
 
