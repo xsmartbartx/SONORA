@@ -3,7 +3,8 @@ use serde::Deserialize;
 use std::io::Cursor;
 
 const SAMPLE_RATE: u32 = 44_100;
-const MAX_NOTES: usize = 512;
+const MAX_NOTES_PER_TRACK: usize = 512;
+const MAX_TRACKS: usize = 32;
 const MAX_BEATS: f64 = 32.0;
 
 #[derive(Debug, Deserialize)]
@@ -12,9 +13,24 @@ pub struct RenderNote { pub pitch: u8, pub start: f64, pub duration: f64, pub ve
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct RenderRequest { pub bpm: f64, pub duration_beats: f64, pub notes: Vec<RenderNote> }
+pub struct RenderTrack {
+    pub notes: Vec<RenderNote>,
+    #[serde(default = "default_volume")]
+    pub volume: f32,
+    #[serde(default)]
+    pub pan: f32,
+    #[serde(default)]
+    pub muted: bool,
+    #[serde(default)]
+    pub solo: bool,
+}
+fn default_volume() -> f32 { 0.8 }
 
-/// Offline stereo synthesizer for MIDI note previews. This is not a real-time device engine.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RenderRequest { pub bpm: f64, pub duration_beats: f64, pub tracks: Vec<RenderTrack> }
+
+/// Offline stereo renderer with per-track gain, equal-power pan, mute and solo.
 pub fn render_wav(request: RenderRequest) -> Result<Vec<u8>, String> {
     if !request.bpm.is_finite() || !(40.0..=240.0).contains(&request.bpm) {
         return Err("BPM must be between 40 and 240.".into());
@@ -22,15 +38,26 @@ pub fn render_wav(request: RenderRequest) -> Result<Vec<u8>, String> {
     if !request.duration_beats.is_finite() || request.duration_beats <= 0.0 || request.duration_beats > MAX_BEATS {
         return Err("Preview duration must be between 0 and 32 beats.".into());
     }
-    if request.notes.len() > MAX_NOTES { return Err("A preview can contain at most 512 notes.".into()); }
-    for note in &request.notes {
-        if !note.start.is_finite() || !note.duration.is_finite() || note.start < 0.0 ||
-            note.duration <= 0.0 || note.start + note.duration > MAX_BEATS || note.velocity == 0 {
-            return Err("One or more MIDI notes contain invalid timing or velocity.".into());
+    if request.tracks.len() > MAX_TRACKS { return Err("A session can contain at most 32 rendered tracks.".into()); }
+    for track in &request.tracks {
+        if !track.volume.is_finite() || !(0.0..=1.0).contains(&track.volume) ||
+            !track.pan.is_finite() || !(-1.0..=1.0).contains(&track.pan) {
+            return Err("Track volume must be 0–1 and pan must be -1–1.".into());
+        }
+        if track.notes.len() > MAX_NOTES_PER_TRACK { return Err("A track can contain at most 512 notes.".into()); }
+        for note in &track.notes {
+            if note.pitch > 127 || !note.start.is_finite() || !note.duration.is_finite() ||
+                note.start < 0.0 || note.duration <= 0.0 || note.start + note.duration > MAX_BEATS || note.velocity == 0 || note.velocity > 127 {
+                return Err("One or more MIDI notes contain invalid pitch, timing or velocity.".into());
+            }
         }
     }
 
-    let max_end = request.notes.iter().map(|n| n.start + n.duration).fold(0.0_f64, f64::max);
+    let has_solo = request.tracks.iter().any(|track| track.solo && !track.muted);
+    let max_end = request.tracks.iter()
+        .filter(|track| !track.muted && (!has_solo || track.solo))
+        .flat_map(|track| track.notes.iter().map(|note| note.start + note.duration))
+        .fold(0.0_f64, f64::max);
     let beats = request.duration_beats.max(max_end).min(MAX_BEATS);
     let seconds_per_beat = 60.0 / request.bpm;
     let frames = (beats * seconds_per_beat * SAMPLE_RATE as f64).ceil() as usize;
@@ -38,26 +65,38 @@ pub fn render_wav(request: RenderRequest) -> Result<Vec<u8>, String> {
     let mut cursor = Cursor::new(Vec::new());
     {
         let mut writer = WavWriter::new(&mut cursor, spec).map_err(|e| format!("Could not create WAV writer: {e}"))?;
-        let normalization = 1.0 / (request.notes.len().max(1) as f32).sqrt();
+        let active_note_count = request.tracks.iter()
+            .filter(|track| !track.muted && (!has_solo || track.solo))
+            .map(|track| track.notes.len()).sum::<usize>().max(1);
+        let normalization = 1.0 / (active_note_count as f32).sqrt();
         for frame in 0..frames {
             let time = frame as f64 / SAMPLE_RATE as f64;
-            let mut mixed = 0.0_f32;
-            for note in &request.notes {
-                let start = note.start * seconds_per_beat;
-                let end = (note.start + note.duration) * seconds_per_beat;
-                if time < start || time >= end + 0.12 { continue; }
-                let elapsed = time - start;
-                let attack = (elapsed / 0.008).clamp(0.0, 1.0) as f32;
-                let release = ((end + 0.12 - time) / 0.12).clamp(0.0, 1.0) as f32;
-                let envelope = attack * if time <= end { 1.0 } else { release };
-                let frequency = 440.0_f64 * 2.0_f64.powf((note.pitch as f64 - 69.0) / 12.0);
-                let phase = std::f64::consts::TAU * frequency * elapsed;
-                let tone = phase.sin() as f32 + (phase * 2.0).sin() as f32 * 0.12;
-                mixed += tone * envelope * (note.velocity as f32 / 127.0) * normalization * 0.72;
+            let mut left = 0.0_f32;
+            let mut right = 0.0_f32;
+            for track in request.tracks.iter().filter(|track| !track.muted && (!has_solo || track.solo)) {
+                let angle = (track.pan + 1.0) * std::f32::consts::FRAC_PI_4;
+                let left_gain = angle.cos() * track.volume;
+                let right_gain = angle.sin() * track.volume;
+                for note in &track.notes {
+                    let start = note.start * seconds_per_beat;
+                    let end = (note.start + note.duration) * seconds_per_beat;
+                    if time < start || time >= end + 0.12 { continue; }
+                    let elapsed = time - start;
+                    let attack = (elapsed / 0.008).clamp(0.0, 1.0) as f32;
+                    let release = ((end + 0.12 - time) / 0.12).clamp(0.0, 1.0) as f32;
+                    let envelope = attack * if time <= end { 1.0 } else { release };
+                    let frequency = 440.0_f64 * 2.0_f64.powf((note.pitch as f64 - 69.0) / 12.0);
+                    let phase = std::f64::consts::TAU * frequency * elapsed;
+                    let tone = phase.sin() as f32 + (phase * 2.0).sin() as f32 * 0.12;
+                    let sample = tone * envelope * (note.velocity as f32 / 127.0) * normalization * 0.72;
+                    left += sample * left_gain;
+                    right += sample * right_gain;
+                }
             }
-            let sample = (mixed.tanh() * i16::MAX as f32) as i16;
-            writer.write_sample(sample).map_err(|e| format!("WAV write failed: {e}"))?;
-            writer.write_sample(sample).map_err(|e| format!("WAV write failed: {e}"))?;
+            let left_sample = (left.tanh() * i16::MAX as f32) as i16;
+            let right_sample = (right.tanh() * i16::MAX as f32) as i16;
+            writer.write_sample(left_sample).map_err(|e| format!("WAV write failed: {e}"))?;
+            writer.write_sample(right_sample).map_err(|e| format!("WAV write failed: {e}"))?;
         }
         writer.finalize().map_err(|e| format!("WAV finalization failed: {e}"))?;
     }
@@ -67,10 +106,17 @@ pub fn render_wav(request: RenderRequest) -> Result<Vec<u8>, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    fn note() -> RenderNote { RenderNote { pitch: 60, start: 0.0, duration: 0.8, velocity: 100 } }
+    fn track() -> RenderTrack { RenderTrack { notes: vec![note()], volume: 1.0, pan: 0.0, muted: false, solo: false } }
+    fn request(tracks: Vec<RenderTrack>) -> RenderRequest { RenderRequest { bpm: 120.0, duration_beats: 1.0, tracks } }
+    fn samples(wav: Vec<u8>) -> Vec<i16> {
+        let mut reader = hound::WavReader::new(Cursor::new(wav)).unwrap();
+        reader.samples::<i16>().map(Result::unwrap).collect()
+    }
+
     #[test]
     fn renders_a_valid_stereo_pcm_wav() {
-        let wav = render_wav(RenderRequest { bpm: 120.0, duration_beats: 1.0,
-            notes: vec![RenderNote { pitch: 60, start: 0.0, duration: 0.8, velocity: 100 }] }).unwrap();
+        let wav = render_wav(request(vec![track()])).unwrap();
         assert!(wav.starts_with(b"RIFF"));
         assert!(wav.windows(4).any(|part| part == b"WAVE"));
         assert!(wav.len() > 44);
@@ -78,6 +124,26 @@ mod tests {
     }
     #[test]
     fn rejects_invalid_tempo() {
-        assert!(render_wav(RenderRequest { bpm: 0.0, duration_beats: 1.0, notes: vec![] }).is_err());
+        assert!(render_wav(RenderRequest { bpm: 0.0, duration_beats: 1.0, tracks: vec![] }).is_err());
+    }
+    #[test]
+    fn muted_track_renders_silence() {
+        let mut muted = track(); muted.muted = true;
+        assert!(samples(render_wav(request(vec![muted])).unwrap()).iter().all(|sample| *sample == 0));
+    }
+    #[test]
+    fn hard_pan_routes_signal_to_expected_channel() {
+        let mut left = track(); left.pan = -1.0;
+        let data = samples(render_wav(request(vec![left])).unwrap());
+        assert!(data.chunks_exact(2).any(|frame| frame[0] != 0));
+        assert!(data.chunks_exact(2).all(|frame| frame[1] == 0));
+    }
+    #[test]
+    fn solo_excludes_non_solo_tracks() {
+        let mut silent = track(); silent.solo = false;
+        let mut solo = track(); solo.solo = true; solo.pan = -1.0;
+        let data = samples(render_wav(request(vec![silent, solo])).unwrap());
+        assert!(data.chunks_exact(2).all(|frame| frame[1] == 0));
+        assert!(data.chunks_exact(2).any(|frame| frame[0] != 0));
     }
 }
