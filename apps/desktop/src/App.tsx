@@ -1,0 +1,40 @@
+import { useMemo, useRef, useState } from 'react';
+import { createStarterProject, downloadBlob, downloadProject } from './project';
+import { encodeMidi } from './midi';
+import type { SonoraProject, Track } from './types';
+
+const pitches = [60,59,57,55,53,52,50,48];
+const noteName = (n:number) => ['C','C#','D','D#','E','F','F#','G','G#','A','A#','B'][n%12]+(Math.floor(n/12)-1);
+export default function App() {
+ const [project,setProject]=useState<SonoraProject>(createStarterProject);
+ const [selected,setSelected]=useState('track-drums');
+ const [audioUrl,setAudioUrl]=useState('');
+ const [audioName,setAudioName]=useState('');
+ const [playing,setPlaying]=useState(false);
+ const audio=useRef<HTMLAudioElement>(null);
+ const track=project.tracks.find(t=>t.id===selected)??project.tracks[0];
+ const count=useMemo(()=>project.tracks.reduce((n,t)=>n+t.notes.length,0),[project]);
+ function update(next:Track){setProject(p=>({...p,updatedAt:new Date().toISOString(),tracks:p.tracks.map(t=>t.id===next.id?next:t)}));}
+ function toggle(pitch:number,step:number){
+  if(track.kind!=='instrument')return;
+  const old=track.notes.find(n=>n.pitch===pitch&&n.start===step);
+  update({...track,notes:old?track.notes.filter(n=>n.id!==old.id):[...track.notes,{id:crypto.randomUUID(),pitch,start:step,duration:1,velocity:96}]});
+ }
+ function importFile(file?:File){
+  if(!file)return;
+  if(audioUrl)URL.revokeObjectURL(audioUrl);
+  const url=URL.createObjectURL(file);setAudioUrl(url);setAudioName(file.name);
+  setProject(p=>({...p,tracks:[...p.tracks.filter(t=>t.id!=='imported-audio'),{id:'imported-audio',name:file.name,kind:'audio',color:'#e6a56c',muted:false,notes:[],audioUrl:file.name}]}));
+ }
+ return <main className="shell">
+  <aside className="sidebar"><div className="brand"><b className="brand-mark">S</b><div>SONORA<span>STUDIO</span></div></div><div className="side-label">WORKSPACE</div><button className="nav-item active">▦ <span>Studio</span></button><button className="nav-item" onClick={()=>downloadProject(project)}>↧ <span>Save project</span></button><div className="sidebar-bottom"><i className="status-dot"/> Local session <span className="version">v0.1</span></div></aside>
+  <section className="workspace"><header className="topbar"><div className="crumb">Workspace <span>/</span> <strong>Studio</strong></div><div className="top-actions"><span className="saved"><i/> Local project</span><button className="button ghost" onClick={()=>downloadProject(project)}>Save project</button><button className="button primary" onClick={()=>downloadBlob(new Blob([encodeMidi(project)],{type:'audio/midi'}),'sonora-session.mid')}>Export MIDI ↗</button></div></header>
+   <div className="content"><section className="hero"><div><div className="eyebrow">MUSIC WORKSPACE <span>•</span> EARLY ACCESS</div><h1>Make room for <em>sound.</em></h1><p>A focused workspace for composing, arranging and developing ideas.</p></div><div className="hero-orb"><div className="orb-core"/><div className="orb-ring ring-one"/><div className="orb-ring ring-two"/></div></section>
+   <section className="transport panel"><div className="transport-left"><button className="play-button" disabled={!audioUrl} onClick={()=>{if(!audio.current)return;if(playing)audio.current.pause();else void audio.current.play();setPlaying(!playing);}}>{playing?'Ⅱ':'▶'}</button><div className="transport-meta"><strong>{project.name}</strong><span>{audioName||'No audio imported'}</span></div></div><div className="tempo"><label>BPM</label><input type="number" min="40" max="240" value={project.bpm} onChange={e=>setProject(p=>({...p,bpm:Math.max(40,Math.min(240,Number(e.target.value)||120))}))}/></div><label className="button ghost import-button">＋ Import audio<input type="file" accept="audio/*" onChange={e=>importFile(e.target.files?.[0])}/></label></section>
+   {audioUrl&&<audio ref={audio} src={audioUrl} controls className="audio-player" onEnded={()=>setPlaying(false)} onPause={()=>setPlaying(false)}/>}
+   <div className="section-heading"><div><span className="eyebrow">ARRANGEMENT</span><h2>Session overview</h2></div><span className="muted">{project.tracks.length} tracks · {count} notes</span></div>
+   <section className="arrangement panel"><div className="timeline"><span>TRACK</span>{Array.from({length:8},(_,i)=><span key={i}>{String(i+1).padStart(2,'0')}</span>)}</div>{project.tracks.map(t=><button key={t.id} className={'track-row '+(selected===t.id?'selected':'')} onClick={()=>setSelected(t.id)}><span className="track-name"><i style={{background:t.color}}/>{t.name}<small>{t.kind.toUpperCase()}</small></span><span className="track-clips">{t.kind==='audio'?<span className="audio-clip">Imported audio · preview</span>:Array.from({length:4},(_,i)=><i key={i} style={{left:i*25+'%',background:t.color,opacity:.4}}/>)}</span></button>)}<div className="arrangement-foot">Select an instrument track to edit its MIDI notes below.</div></section>
+   <div className="section-heading piano-heading"><div><span className="eyebrow">NOTE EDITOR</span><h2>Piano roll <span className="subtle">/ {track.name}</span></h2></div><span className="muted">16-step pattern · click cells to toggle notes</span></div>
+   <section className="piano panel"><div className="piano-grid">{pitches.map(pitch=><div className="piano-row" key={pitch}><span className="key-label">{noteName(pitch)}</span>{Array.from({length:16},(_,step)=><button key={step} aria-label={'Toggle '+noteName(pitch)+' step '+(step+1)} disabled={track.kind!=='instrument'} className={'step '+(track.notes.some(n=>n.pitch===pitch&&n.start===step)?'on':'')+(step%4===0?' bar':'')} onClick={()=>toggle(pitch,step)}/>)}</div>)}</div>{track.kind!=='instrument'&&<p className="hint">Choose an instrument track to edit MIDI notes.</p>}</section>
+   <footer className="footer-note">Early prototype: MIDI export and project JSON are available. Audio playback is a local preview, not a full DAW engine.</footer></div></section></main>;
+}
