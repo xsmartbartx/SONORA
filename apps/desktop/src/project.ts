@@ -3,13 +3,13 @@ import type { SonoraProject, Track, MidiNote } from './types';
 export function createStarterProject(): SonoraProject {
   const now = new Date().toISOString();
   return { schemaVersion: 1, name: 'Untitled session', bpm: 120, createdAt: now, updatedAt: now, tracks: [
-    { id: 'track-drums', name: 'Drum pattern', kind: 'instrument', color: '#b58cff', muted: false, notes: [
+    { id: 'track-drums', name: 'Drum pattern', kind: 'instrument', color: '#b58cff', muted: false, volume: 0.8, pan: 0, solo: false, notes: [
       { id: 'n1', pitch: 36, start: 0, duration: 1, velocity: 110 },
       { id: 'n2', pitch: 36, start: 4, duration: 1, velocity: 105 },
       { id: 'n3', pitch: 38, start: 8, duration: 1, velocity: 100 },
       { id: 'n4', pitch: 36, start: 12, duration: 1, velocity: 110 },
     ] },
-    { id: 'track-bass', name: 'Bass', kind: 'instrument', color: '#63c7b2', muted: false, notes: [
+    { id: 'track-bass', name: 'Bass', kind: 'instrument', color: '#63c7b2', muted: false, volume: 0.8, pan: 0, solo: false, notes: [
       { id: 'b1', pitch: 36, start: 0, duration: 4, velocity: 95 },
       { id: 'b2', pitch: 36, start: 4, duration: 4, velocity: 95 },
       { id: 'b3', pitch: 39, start: 8, duration: 4, velocity: 95 },
@@ -34,7 +34,13 @@ export function parseProjectJson(raw: string): SonoraProject {
   if (typeof value.createdAt !== 'string' || typeof value.updatedAt !== 'string') {
     throw new Error('Brak prawidłowych znaczników czasu projektu.');
   }
-  return value as unknown as SonoraProject;
+  const normalized = value.tracks.map((track) => ({
+    ...track,
+    volume: typeof track.volume === 'number' && Number.isFinite(track.volume) ? Math.max(0, Math.min(1, track.volume)) : 0.8,
+    pan: typeof track.pan === 'number' && Number.isFinite(track.pan) ? Math.max(-1, Math.min(1, track.pan)) : 0,
+    solo: typeof track.solo === 'boolean' ? track.solo : false,
+  }));
+  return { ...value, tracks: normalized } as unknown as SonoraProject;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -53,6 +59,9 @@ function isValidTrack(value: unknown): value is Track {
   return typeof value.id === 'string' && typeof value.name === 'string' &&
     (value.kind === 'instrument' || value.kind === 'audio') &&
     typeof value.color === 'string' && typeof value.muted === 'boolean' &&
+    (value.volume === undefined || (typeof value.volume === 'number' && Number.isFinite(value.volume) && value.volume >= 0 && value.volume <= 1)) &&
+    (value.pan === undefined || (typeof value.pan === 'number' && Number.isFinite(value.pan) && value.pan >= -1 && value.pan <= 1)) &&
+    (value.solo === undefined || typeof value.solo === 'boolean') &&
     Array.isArray(value.notes) && value.notes.every(isValidNote) &&
     (value.audioUrl === undefined || typeof value.audioUrl === 'string');
 }
