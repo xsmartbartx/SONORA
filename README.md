@@ -4,17 +4,28 @@ AI-assisted music production workspace.
 
 ## Status
 
-Early development. The repository bootstrap establishes the product direction and implementation boundaries; it is not yet a functional DAW.
+Early development. SONORA currently has a working desktop frontend build, project JSON import/export, MIDI editing/export, local audio preview, and an initial Rust offline MIDI synthesizer. It is an evolving music-production prototype, not yet a complete DAW.
 
-## Planned MVP
+## Implemented
 
 - Desktop shell: Tauri 2, React, TypeScript, Vite.
-- AI service: Python and FastAPI with provider adapters.
-- Versioned `.sonora.json` project format.
-- MIDI composition and Standard MIDI File export.
-- Audio import and playback preview.
-- Project package export with source media and metadata.
+- Versioned .sonora.json project save and validated open.
+- 16-step MIDI note editor and Standard MIDI File export.
+- Local audio import and playback preview.
+- Native Rust MIDI-to-WAV offline preview renderer, exposed through Tauri.
+- FastAPI backend with a provider-neutral generation contract.
+- GitHub Actions for desktop build, API tests, and Rust audio-engine tests.
+
+## Native audio preview
+
+The Rust audio engine renders selected instrument-track notes to stereo 44.1 kHz / 16-bit PCM WAV. It applies BPM timing, note velocity, a simple oscillator tone, and attack/release envelope. Rendering is offline; this is not yet a real-time audio device engine, mixer, or plugin host.
+
+Run its unit tests:
+
+    cargo test --manifest-path apps/desktop/src-tauri/audio-engine/Cargo.toml
+
+The desktop UI invokes this renderer from the Tauri runtime. The web-only Vite preview does not provide the native command.
 
 ## Interoperability
 
-Initial interchange targets Standard MIDI, audio files, and project metadata. Native FL Studio `.flp` writing is out of scope until implemented and validated. Audio stem rendering and audio-to-MIDI transcription will not be claimed until implemented and tested.
+Initial interchange targets Standard MIDI, audio files, and project metadata. Native FL Studio .flp writing is out of scope until implemented and validated. Audio stem rendering and audio-to-MIDI transcription will not be claimed until implemented and tested.
