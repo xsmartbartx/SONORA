@@ -13,9 +13,17 @@ jobs:
   desktop:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: main
+      - name: Download source archive
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          curl --fail --location --silent --show-error \
+            -H "Authorization: Bearer ${GH_TOKEN}" \
+            -H "Accept: application/vnd.github+json" \
+            "https://api.github.com/repos/${GITHUB_REPOSITORY}/tarball/refs/heads/main" \
+            --output "${RUNNER_TEMP}/sonora.tar.gz"
+          mkdir -p "${GITHUB_WORKSPACE}"
+          tar -xzf "${RUNNER_TEMP}/sonora.tar.gz" --strip-components=1 -C "${GITHUB_WORKSPACE}"
       - uses: actions/setup-node@v4
         with:
           node-version: 20
@@ -31,9 +39,17 @@ jobs:
   api:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: main
+      - name: Download source archive
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          curl --fail --location --silent --show-error \
+            -H "Authorization: Bearer ${GH_TOKEN}" \
+            -H "Accept: application/vnd.github+json" \
+            "https://api.github.com/repos/${GITHUB_REPOSITORY}/tarball/refs/heads/main" \
+            --output "${RUNNER_TEMP}/sonora.tar.gz"
+          mkdir -p "${GITHUB_WORKSPACE}"
+          tar -xzf "${RUNNER_TEMP}/sonora.tar.gz" --strip-components=1 -C "${GITHUB_WORKSPACE}"
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
