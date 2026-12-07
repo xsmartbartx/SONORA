@@ -75,13 +75,9 @@ jobs:
             --output "${RUNNER_TEMP}/sonora.tar.gz"
           mkdir -p "${GITHUB_WORKSPACE}"
           tar -xzf "${RUNNER_TEMP}/sonora.tar.gz" --strip-components=1 -C "${GITHUB_WORKSPACE}"
-      - name: Install Tauri Linux prerequisites
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y build-essential curl wget file libxdo-dev libssl-dev librsvg2-dev patchelf libwebkit2gtk-4.1-dev
       - uses: actions-rust-lang/setup-rust-toolchain@v1
         with:
           cache: true
-          cache-workspaces: apps/desktop/src-tauri
+          cache-workspaces: apps/desktop/src-tauri/audio-engine
       - name: Test native audio renderer
-        run: cargo test --manifest-path apps/desktop/src-tauri/Cargo.toml
+        run: cargo test --manifest-path apps/desktop/src-tauri/audio-engine/Cargo.toml
