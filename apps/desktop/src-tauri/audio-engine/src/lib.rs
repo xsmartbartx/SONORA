@@ -3,7 +3,7 @@ use serde::Deserialize;
 use std::io::Cursor;
 
 const SAMPLE_RATE: u32 = 44_100;
-const MAX_NOTES_PER_TRACK: usize = 512;
+const MAX_NOTES: usize = 512;
 const MAX_TRACKS: usize = 32;
 const MAX_BEATS: f64 = 32.0;
 
@@ -39,12 +39,13 @@ pub fn render_wav(request: RenderRequest) -> Result<Vec<u8>, String> {
         return Err("Preview duration must be between 0 and 32 beats.".into());
     }
     if request.tracks.len() > MAX_TRACKS { return Err("A session can contain at most 32 rendered tracks.".into()); }
+    let total_notes = request.tracks.iter().map(|track| track.notes.len()).sum::<usize>();
+    if total_notes > MAX_NOTES { return Err("A session can contain at most 512 notes.".into()); }
     for track in &request.tracks {
         if !track.volume.is_finite() || !(0.0..=1.0).contains(&track.volume) ||
             !track.pan.is_finite() || !(-1.0..=1.0).contains(&track.pan) {
             return Err("Track volume must be 0–1 and pan must be -1–1.".into());
         }
-        if track.notes.len() > MAX_NOTES_PER_TRACK { return Err("A track can contain at most 512 notes.".into()); }
         for note in &track.notes {
             if note.pitch > 127 || !note.start.is_finite() || !note.duration.is_finite() ||
                 note.start < 0.0 || note.duration <= 0.0 || note.start + note.duration > MAX_BEATS || note.velocity == 0 || note.velocity > 127 {
