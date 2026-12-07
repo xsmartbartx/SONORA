@@ -3,8 +3,8 @@ use serde::Deserialize;
 use std::io::Cursor;
 
 const SAMPLE_RATE: u32 = 44_100;
-const MAX_NOTES: usize = 4_096;
-const MAX_BEATS: f64 = 128.0;
+const MAX_NOTES: usize = 512;
+const MAX_BEATS: f64 = 32.0;
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -20,9 +20,9 @@ pub fn render_wav(request: RenderRequest) -> Result<Vec<u8>, String> {
         return Err("BPM must be between 40 and 240.".into());
     }
     if !request.duration_beats.is_finite() || request.duration_beats <= 0.0 || request.duration_beats > MAX_BEATS {
-        return Err("Preview duration must be between 0 and 128 beats.".into());
+        return Err("Preview duration must be between 0 and 32 beats.".into());
     }
-    if request.notes.len() > MAX_NOTES { return Err("A preview can contain at most 4096 notes.".into()); }
+    if request.notes.len() > MAX_NOTES { return Err("A preview can contain at most 512 notes.".into()); }
     for note in &request.notes {
         if !note.start.is_finite() || !note.duration.is_finite() || note.start < 0.0 ||
             note.duration <= 0.0 || note.start + note.duration > MAX_BEATS || note.velocity == 0 {
