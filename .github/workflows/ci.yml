@@ -60,3 +60,28 @@ jobs:
         env:
           PYTHONPATH: apps/api
         run: pytest apps/api/tests
+
+  native-audio:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Download source archive
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          curl --fail --location --silent --show-error \
+            -H "Authorization: Bearer ${GH_TOKEN}" \
+            -H "Accept: application/vnd.github+json" \
+            "https://api.github.com/repos/${GITHUB_REPOSITORY}/tarball/refs/heads/main" \
+            --output "${RUNNER_TEMP}/sonora.tar.gz"
+          mkdir -p "${GITHUB_WORKSPACE}"
+          tar -xzf "${RUNNER_TEMP}/sonora.tar.gz" --strip-components=1 -C "${GITHUB_WORKSPACE}"
+      - name: Install Tauri Linux prerequisites
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential curl wget file libxdo-dev libssl-dev librsvg2-dev patchelf libwebkit2gtk-4.1-dev
+      - uses: actions-rust-lang/setup-rust-toolchain@v1
+        with:
+          cache: true
+          cache-workspaces: apps/desktop/src-tauri
+      - name: Test native audio renderer
+        run: cargo test --manifest-path apps/desktop/src-tauri/Cargo.toml
