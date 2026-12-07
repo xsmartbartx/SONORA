@@ -1,10 +1,10 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-mod audio;
+use sonora_audio_engine::{render_wav, RenderRequest};
 
 #[tauri::command]
-fn render_midi_preview(request: audio::RenderRequest) -> Result<Vec<u8>, String> {
-    audio::render_wav(request)
+fn render_midi_preview(request: RenderRequest) -> Result<Vec<u8>, String> {
+    render_wav(request)
 }
 
 fn main() {
