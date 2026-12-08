@@ -21,3 +21,6 @@
 .range-tools .muted{margin-left:auto}
 .piano-scroll:focus-visible{outline:2px solid #c2a5ff;outline-offset:2px}
 @media(max-width:1050px){.piano-tools{flex-wrap:wrap}.piano-tools input[type="range"]{width:68px}.range-tools .muted{display:none}}
+
+.marquee-selection{position:absolute;z-index:4;top:1px;bottom:1px;min-width:2px;border:1px solid #d7c2ff;background:#b99bff35;border-radius:3px;pointer-events:none;box-shadow:0 0 0 1px #b99bff22}
+.piano-cells:has(.marquee-selection){cursor:crosshair}
