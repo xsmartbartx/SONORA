@@ -3,11 +3,13 @@ import { createStarterProject, downloadBlob, downloadProject, parseProjectJson }
 import { encodeMidi } from './midi';
 import { invoke } from '@tauri-apps/api/core';
 import type { SonoraProject, Track } from './types';
+import { ARRANGEMENT_BEATS, getTrackClips, expandTrackNotes } from './arrangement';
 
 const noteName = (n:number) => ['C','C#','D','D#','E','F','F#','G','G#','A','A#','B'][n%12]+(Math.floor(n/12)-1);
 export default function App() {
  const [project,setProject]=useState<SonoraProject>(createStarterProject);
  const [selected,setSelected]=useState('track-drums');
+ const [selectedClipId,setSelectedClipId]=useState('clip-drums-a');
  const [audioUrl,setAudioUrl]=useState('');
  const [audioName,setAudioName]=useState('');
  const [playing,setPlaying]=useState(false);
@@ -46,12 +48,44 @@ export default function App() {
   if(!realtimePlaying)return;
   const timer=window.setInterval(()=>{
    void Promise.all([invoke<boolean>('realtime_preview_status'),invoke<number>('realtime_preview_position')]).then(([active,position])=>{
-    setPlayhead(Math.min(16,position));
+    setPlayhead(Math.min(ARRANGEMENT_BEATS,position));
     if(!active)setRealtimePlaying(false);
    }).catch(()=>setRealtimePlaying(false));
   },100);
   return ()=>window.clearInterval(timer);
  },[realtimePlaying]);
+ function addClip(){
+  if(!track||track.kind!=='instrument')return;
+  const clips=getTrackClips(track);
+  if(clips.length>=2)return;
+  const start=clips.some(clip=>clip.start===0)?16:0;
+  const clip={id:crypto.randomUUID(),name:start===0?'Pattern A':'Pattern B',start,duration:16};
+  setProject(p=>({...p,updatedAt:new Date().toISOString(),tracks:p.tracks.map(t=>t.id===track.id?{...t,clips:[...clips,clip].sort((a,b)=>a.start-b.start)}:t)}));
+  setSelectedClipId(clip.id);
+ }
+ function duplicateClip(){
+  if(!track||track.kind!=='instrument')return;
+  const clips=getTrackClips(track);const source=clips.find(clip=>clip.id===selectedClipId)??clips[0];
+  if(!source||clips.length>=2)return;
+  const start=source.start===0?16:0;
+  const clip={...source,id:crypto.randomUUID(),name:source.name+' copy',start};
+  setProject(p=>({...p,updatedAt:new Date().toISOString(),tracks:p.tracks.map(t=>t.id===track.id?{...t,clips:[...clips,clip].sort((a,b)=>a.start-b.start)}:t)}));
+  setSelectedClipId(clip.id);
+ }
+ function removeClip(){
+  if(!track||track.kind!=='instrument')return;
+  const clips=getTrackClips(track);if(clips.length<=1)return;
+  const next=clips.filter(clip=>clip.id!==selectedClipId);
+  setProject(p=>({...p,updatedAt:new Date().toISOString(),tracks:p.tracks.map(t=>t.id===track.id?{...t,clips:next}:t)}));
+  setSelectedClipId(next[0]?.id??'');
+ }
+ function moveClip(){
+  if(!track||track.kind!=='instrument')return;
+  const clips=getTrackClips(track);const current=clips.find(clip=>clip.id===selectedClipId);if(!current)return;
+  const target=current.start===0?16:0;
+  if(clips.some(clip=>clip.id!==current.id&&clip.start===target))return;
+  setProject(p=>({...p,updatedAt:new Date().toISOString(),tracks:p.tracks.map(t=>t.id===track.id?{...t,clips:clips.map(clip=>clip.id===current.id?{...clip,start:target}:clip).sort((a,b)=>a.start-b.start)}:t)}));
+ }
  function refreshHistoryState(){setCanUndo(undoStack.current.length>0);setCanRedo(redoStack.current.length>0);}
  function pushUndo(trackId:string,notes:Track['notes']){
   undoStack.current.push({trackId,notes:notes.map(note=>({...note}))});
@@ -246,10 +280,10 @@ export default function App() {
   if(!project.tracks.some(t=>t.kind==='instrument'&&t.notes.length>0))return;
   try{
    const device=await invoke<string>('start_realtime_preview',{request:{
-    bpm:project.bpm,durationBeats:16,
+    bpm:project.bpm,durationBeats:ARRANGEMENT_BEATS,
     tracks:project.tracks.filter(t=>t.kind==='instrument').map(t=>({
      volume:t.volume,pan:t.pan,muted:t.muted,solo:t.solo,
-     notes:t.notes.map(n=>({pitch:n.pitch,start:n.start,duration:n.duration,velocity:n.velocity}))
+     notes:expandTrackNotes(t).map(n=>({pitch:n.pitch,start:n.start,duration:n.duration,velocity:n.velocity}))
     }))
    }});
    setAudioDevice(device);setRealtimePlaying(true);setRealtimePaused(false);setPlayhead(0);setLoopEnabled(false);setMetronomeEnabled(false);
@@ -265,7 +299,7 @@ export default function App() {
  }
  async function toggleLoop(){
   const next=!loopEnabled;
-  try{await invoke('set_realtime_loop',{enabled:next,startBeats:0,endBeats:16});setLoopEnabled(next);}
+  try{await invoke('set_realtime_loop',{enabled:next,startBeats:0,endBeats:ARRANGEMENT_BEATS});setLoopEnabled(next);}
   catch(error){window.alert(error instanceof Error?error.message:'Could not update loop playback.');}
  }
  async function toggleMetronome(){
@@ -308,10 +342,11 @@ export default function App() {
   <section className="workspace"><header className="topbar"><div className="crumb">Workspace <span>/</span> <strong>Studio</strong></div><div className="top-actions"><span className="saved"><i/> Local project</span><button className="button ghost" onClick={()=>projectFile.current?.click()}>Open project</button><button className="button ghost" onClick={()=>downloadProject(project)}>Save project</button><button className="button primary" onClick={()=>{const bytes=encodeMidi(project);const buffer=new ArrayBuffer(bytes.byteLength);new Uint8Array(buffer).set(bytes);downloadBlob(new Blob([buffer],{type:'audio/midi'}),'sonora-session.mid');}}>Export MIDI ↗</button></div></header>
    <div className="content"><section className="hero"><div><div className="eyebrow">MUSIC WORKSPACE <span>•</span> EARLY ACCESS</div><h1>Make room for <em>sound.</em></h1><p>A focused workspace for composing, arranging and developing ideas.</p></div><div className="hero-orb"><div className="orb-core"/><div className="orb-ring ring-one"/><div className="orb-ring ring-two"/></div></section>
    <section className="transport panel"><div className="transport-left"><button className="play-button" disabled={!audioUrl} onClick={()=>{if(!audio.current)return;if(playing)audio.current.pause();else void audio.current.play().catch(()=>setPlaying(false));}}>{playing?'Ⅱ':'▶'}</button><div className="transport-meta"><strong>{project.name}</strong><span>{realtimePlaying?'Live output · '+audioDevice:(audioName||'No audio imported')}</span></div></div><div className="tempo"><label>BPM</label><input type="number" min="40" max="240" value={project.bpm} onChange={e=>setProject(p=>({...p,updatedAt:new Date().toISOString(),bpm:Math.max(40,Math.min(240,Number(e.target.value)||120))}))}/></div><label className="button ghost import-button">＋ Import audio<input type="file" accept="audio/*" onChange={e=>{importFile(e.target.files?.[0]);e.currentTarget.value='';}}/></label><button className="button ghost" disabled={realtimePlaying||!project.tracks.some(t=>t.kind==='instrument'&&t.notes.length>0)} onClick={()=>void playRealtime()}>Play MIDI</button><button className="button ghost" disabled={!realtimePlaying} onClick={()=>void (realtimePaused?resumeRealtime():pauseRealtime())}>{realtimePaused?'Resume':'Pause'}</button><button className={'button ghost '+(loopEnabled?'active':'')} disabled={!realtimePlaying} aria-pressed={loopEnabled} onClick={()=>void toggleLoop()}>Loop</button><button className={'button ghost '+(metronomeEnabled?'active':'')} disabled={!realtimePlaying} aria-pressed={metronomeEnabled} onClick={()=>void toggleMetronome()}>Metronome</button><button className="button ghost" disabled={!realtimePlaying} onClick={()=>void stopRealtime()}>Stop</button><button className="button ghost" disabled={!project.tracks.some(t=>t.kind==='instrument')||rendering} onClick={()=>void renderPreview()}>{rendering?'Rendering…':'Render session'}</button></section>
-   {realtimePlaying&&<div className="transport-progress panel"><label htmlFor="sonora-playhead">POSITION <b>{playhead.toFixed(1)} / 16 beats</b></label><input id="sonora-playhead" aria-label="Playback position in beats" type="range" min="0" max="16" step="0.1" value={playhead} onChange={e=>void seekRealtime(Number(e.target.value))}/></div>}
+   {realtimePlaying&&<div className="transport-progress panel"><label htmlFor="sonora-playhead">POSITION <b>{playhead.toFixed(1)} / {ARRANGEMENT_BEATS} beats</b></label><input id="sonora-playhead" aria-label="Playback position in beats" type="range" min="0" max={ARRANGEMENT_BEATS} step="0.1" value={playhead} onChange={e=>void seekRealtime(Number(e.target.value))}/></div>}
    {audioUrl&&<audio ref={audio} src={audioUrl} controls className="audio-player" onPlay={()=>setPlaying(true)} onEnded={()=>setPlaying(false)} onPause={()=>setPlaying(false)}/>}
    <div className="section-heading"><div><span className="eyebrow">ARRANGEMENT</span><h2>Session overview</h2></div><span className="muted">{project.tracks.length} tracks · {count} notes</span></div>
-   <section className="arrangement panel"><div className="timeline"><span>TRACK</span>{Array.from({length:8},(_,i)=><span key={i}>{String(i+1).padStart(2,'0')}</span>)}</div>{project.tracks.map(t=><button key={t.id} className={'track-row '+(selected===t.id?'selected':'')} onClick={()=>setSelected(t.id)}><span className="track-name"><i style={{background:t.color}}/>{t.name}<small>{t.kind.toUpperCase()}</small></span><span className="track-clips">{t.kind==='audio'?<span className="audio-clip">Imported audio · preview</span>:Array.from({length:4},(_,i)=><i key={i} style={{left:i*25+'%',background:t.color,opacity:.4}}/>)}</span></button>)}<div className="arrangement-foot">Select an instrument track to edit its MIDI notes below.</div></section>
+   <section className="arrangement panel"><div className="timeline"><span>TRACK</span>{Array.from({length:8},(_,i)=><span key={i}>{String(i+1).padStart(2,'0')}</span>)}</div>{project.tracks.map(t=><button key={t.id} className={'track-row '+(selected===t.id?'selected':'')} onClick={()=>{setSelected(t.id);setSelectedClipId(t.clips?.[0]?.id??'');}}><span className="track-name"><i style={{background:t.color}}/>{t.name}<small>{t.kind.toUpperCase()}</small></span><span className="track-clips">{t.kind==='audio'?<span className="audio-clip">Imported audio · preview</span>:getTrackClips(t).map(clip=><i key={clip.id} className={clip.id===selectedClipId?'clip-selected':''} title={clip.name+' · beat '+clip.start} style={{left:(clip.start/32*100)+'%',width:(clip.duration/32*100)+'%',background:t.color,opacity:.72}}/>)}</span></button>)}<div className="arrangement-foot">Each clip is a 16-beat instance of the track's Piano Roll pattern. Two clip positions are available in this 32-beat arrangement.</div></section>
+   <section className="clip-toolbar panel"><span className="clip-selection">{track?.kind==='instrument'?(getTrackClips(track).find(c=>c.id===selectedClipId)?.name??'Select a clip'):'Select an instrument track'}</span><button className="button ghost" disabled={track?.kind!=='instrument'||getTrackClips(track).length>=2} onClick={addClip}>＋ Add clip</button><button className="button ghost" disabled={track?.kind!=='instrument'||getTrackClips(track).length>=2} onClick={duplicateClip}>Duplicate clip</button><button className="button ghost" disabled={track?.kind!=='instrument'||getTrackClips(track).length<=1} onClick={moveClip}>Move clip to other slot</button><button className="button ghost" disabled={track?.kind!=='instrument'||getTrackClips(track).length<=1} onClick={removeClip}>Remove clip</button></section>
    <div className="section-heading mixer-heading"><div><span className="eyebrow">CHANNEL STRIP</span><h2>Track mixer</h2></div><span className="muted">Volume · pan · mute · solo</span></div>
    <section className="mixer panel">{project.tracks.map(t=><div className="mixer-row" key={t.id}>
     <div className="mixer-track"><i style={{background:t.color}}/><strong>{t.name}</strong><small>{t.kind.toUpperCase()}</small></div>
@@ -320,7 +355,7 @@ export default function App() {
     <button className={'mixer-toggle '+(t.muted?'engaged':'')} aria-pressed={t.muted} onClick={()=>update({...t,muted:!t.muted})}>M</button>
     <button className={'mixer-toggle '+(t.solo?'engaged':'')} aria-pressed={t.solo} onClick={()=>update({...t,solo:!t.solo})}>S</button>
    </div>)}</section>
-   <div className="section-heading piano-heading"><div><span className="eyebrow">NOTE EDITOR</span><h2>Piano roll <span className="subtle">/ {track?.name??'No track selected'}</span></h2></div><span className="muted">16-step pattern · click cells to toggle notes</span></div>
+   <div className="section-heading piano-heading"><div><span className="eyebrow">NOTE EDITOR</span><h2>Piano roll <span className="subtle">/ {track?.name??'No track selected'}</span></h2></div><span className="muted">16-beat source pattern · edits apply to every clip instance</span></div>
    <section className="piano-tools panel"><label>GRID <select aria-label="MIDI quantization grid" value={snap} onChange={e=>setSnap(Number(e.target.value))}><option value={1}>1/4 · quarter</option><option value={0.5}>1/8 · eighth</option><option value={0.25}>1/16 · sixteenth</option><option value={0.125}>1/32 · thirty-second</option></select></label><button className="button ghost" disabled={!canUndo} onClick={undo} title="Undo (Ctrl/Cmd+Z)">Undo</button><button className="button ghost" disabled={!canRedo} onClick={redo} title="Redo (Ctrl/Cmd+Shift+Z)">Redo</button><button className="button ghost" disabled={track?.kind!=='instrument'||!track.notes.length} onClick={quantizeNotes}>Quantize notes</button><label>TIME ZOOM <input aria-label="Horizontal piano roll zoom" type="range" min="1" max="3" step="0.25" value={horizontalZoom} onChange={e=>setHorizontalZoom(Number(e.target.value))}/><b>{horizontalZoom.toFixed(2)}×</b></label><label>NOTE ZOOM <input aria-label="Vertical piano roll zoom" type="range" min="0.8" max="1.8" step="0.1" value={verticalZoom} onChange={e=>setVerticalZoom(Number(e.target.value))}/><b>{verticalZoom.toFixed(1)}×</b></label><label>TOP NOTE <select aria-label="Top visible MIDI note" value={pitchTop} onChange={e=>setPitchTop(Number(e.target.value))}><option value={96}>C7</option><option value={84}>C6</option><option value={72}>C5</option><option value={60}>C4</option><option value={48}>C3</option></select></label></section><section className="piano-tools panel range-tools"><label>TIME RANGE <input aria-label="Selection start beat" type="number" min="0" max="15.875" step={snap} value={rangeStart} onChange={e=>setRangeStart(Math.max(0,Math.min(16,Number(e.target.value))))}/><span>to</span><input aria-label="Selection end beat" type="number" min="0.125" max="16" step={snap} value={rangeEnd} onChange={e=>setRangeEnd(Math.max(0,Math.min(16,Number(e.target.value))))}/></label><button className="button ghost" disabled={track?.kind!=='instrument'||!track.notes.length||rangeEnd<=rangeStart} onClick={()=>setSelectedNoteIds(track.notes.filter(n=>n.start<rangeEnd&&n.start+n.duration>rangeStart).map(n=>n.id))}>Select notes in range</button><button className="button ghost" onClick={()=>setSelectedNoteIds([])}>Clear selection</button><span className="muted">Select every note overlapping the beat interval</span></section>
    <section className="piano panel"><div className="piano-scroll">{track?<div className="piano-grid" style={{width:(horizontalZoom*100)+"%"}}>{visiblePitches.map(pitch=><div className="piano-row" key={pitch} style={{height:pianoRowHeight+"px"}}><span className="key-label">{noteName(pitch)}</span><div className="piano-cells" style={{height:pianoRowHeight+"px"}} onPointerDown={event=>beginMarquee(event,pitch)} onPointerMove={event=>moveMarquee(event,pitch)} onPointerUp={finishMarquee} onPointerCancel={finishMarquee}>{marquee&&pitch>=Math.min(marquee.startPitch,marquee.endPitch)&&pitch<=Math.max(marquee.startPitch,marquee.endPitch)&&<div className="marquee-selection" style={{left:(Math.min(marquee.startBeat,marquee.endBeat)/16*100)+"%",width:(Math.abs(marquee.endBeat-marquee.startBeat)/16*100)+"%"}}/>}{Array.from({length:16},(_,step)=><button key={step} aria-label={'Add '+noteName(pitch)+' at beat '+(step+1)} disabled={track.kind!=='instrument'} className={'step '+(step%4===0?' bar':'')} onClick={()=>handleCellClick(pitch,step)}/>)}{track.notes.filter(note=>note.pitch===pitch).map(note=><div key={note.id} role="button" tabIndex={0} aria-label={noteName(note.pitch)+' note, start '+note.start+', duration '+note.duration+'. Drag right edge to resize.'} className={'midi-note '+(selectedNoteIds.includes(note.id)?'selected':'')} style={{left:(note.start/16*100)+'%',width:(Math.max(0.125,note.duration)/16*100)+'%'}} onPointerDown={event=>beginNotePointer(event,note.id)} onPointerMove={moveNotePointer} onPointerUp={endNotePointer} onPointerCancel={endNotePointer} onKeyDown={event=>{if(event.key==='Enter'||event.key===' '){event.preventDefault();setSelectedNoteIds([note.id]);}}}><span>{note.velocity}</span></div>)}</div></div>)}</div>:<p className="hint">This project has no tracks yet.</p>}{track?.kind!=='instrument'&&<p className="hint">Choose an instrument track to edit MIDI notes.</p>}</div><p className="piano-help">Use time and note zoom to inspect detail. Shift-click notes to multi-select or Shift-drag across the grid to marquee-select notes by time and pitch. Use the time-range selector for beat-based selection. Drag notes to move them; drag the right edge to resize. Undo/Redo: Ctrl/Cmd+Z and Ctrl/Cmd+Shift+Z; copy/paste: Ctrl/Cmd+C and Ctrl/Cmd+V; duplicate: Ctrl/Cmd+D; arrows move by grid/semitone; Delete removes selection.</p></section>
    {track?.kind==='instrument'&&<><div className="section-heading velocity-heading"><div><span className="eyebrow">MIDI DYNAMICS</span><h2>Velocity lane</h2></div><span className="muted">{track.notes.length} notes · velocity 1–127</span></div><section className="velocity-lane panel">{track.notes.length? [...track.notes].sort((a,b)=>a.start-b.start||a.pitch-b.pitch).map(note=><label className="velocity-row" key={note.id}><span>{noteName(note.pitch)} <small>{note.start.toFixed(3)} beat</small></span><input aria-label={noteName(note.pitch)+' velocity'} type="range" min="1" max="127" value={note.velocity} onChange={e=>updateVelocity(note.id,Number(e.target.value))}/><b>{note.velocity}</b></label>):<p className="hint">Add notes in the piano roll to edit their velocity.</p>}</section></>}
