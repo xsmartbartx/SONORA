@@ -27,7 +27,7 @@ The current renderer and preview path are intentionally bounded to 32 tracks, 51
 
 - Editable 16-step MIDI note grid with Shift/Ctrl/Cmd multi-select, group movement across time and pitch, copy/paste, duplicate, delete, and drag-to-resize.
 - Horizontal and vertical piano-roll zoom, selectable top MIDI pitch, scrollable 25-semitone view, beat-range selection, and Shift-drag marquee selection across time and pitch.
-- Keyboard note editing: arrow keys move the selection by one snap division or semitone; Delete/Backspace removes selected notes.
+- Keyboard note editing: undo/redo with Ctrl/Cmd+Z and Ctrl/Cmd+Shift+Z (or Ctrl+Y), arrow keys move the selection by one snap division or semitone, and Delete/Backspace removes selected notes. Dragging notes is grouped into one undoable operation.
 - Per-note velocity editing and quantization to 1/4, 1/8, 1/16, or 1/32 beat divisions.
 - Export of instrument tracks to Standard MIDI.
 - Save and reopen project data as validated .sonora.json.
