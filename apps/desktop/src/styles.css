@@ -24,3 +24,6 @@
 
 .marquee-selection{position:absolute;z-index:4;top:1px;bottom:1px;min-width:2px;border:1px solid #d7c2ff;background:#b99bff35;border-radius:3px;pointer-events:none;box-shadow:0 0 0 1px #b99bff22}
 .piano-cells:has(.marquee-selection){cursor:crosshair}
+
+/* Arrangement 2.0 */
+.clip-toolbar{display:flex;align-items:center;gap:8px;padding:10px 13px;margin-top:8px}.clip-selection{font:10px 'DM Mono';color:#cbb9e8;margin-right:auto}.track-clips>i{min-width:3px;box-shadow:inset 0 0 0 1px #ffffff20}.track-clips>i.clip-selected{outline:2px solid #e8d9ff;outline-offset:1px;opacity:1!important}@media(max-width:1050px){.clip-toolbar{flex-wrap:wrap}.clip-selection{width:100%}}
