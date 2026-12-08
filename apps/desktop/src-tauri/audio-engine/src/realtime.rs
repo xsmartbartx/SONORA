@@ -21,6 +21,10 @@ struct PlaybackData {
     finished: std::sync::atomic::AtomicBool,
     paused: std::sync::atomic::AtomicBool,
     bpm: f64,
+    loop_enabled: std::sync::atomic::AtomicBool,
+    loop_start: AtomicUsize,
+    loop_end: AtomicUsize,
+    metronome_enabled: std::sync::atomic::AtomicBool,
 }
 
 /// Owns the CPAL stream. Keep this value alive while playback should continue.
@@ -39,6 +43,21 @@ impl RealtimePlayback {
     }
     pub fn position_beats(&self) -> f64 {
         self.playback.frame.load(Ordering::Acquire) as f64 / self.playback.sample_rate * self.playback.bpm / 60.0
+    }
+    pub fn set_loop(&self, enabled: bool, start_beats: f64, end_beats: f64) -> Result<(), String> {
+        if !start_beats.is_finite() || !end_beats.is_finite() || start_beats < 0.0 || end_beats <= start_beats || end_beats > MAX_BEATS {
+            return Err("Loop range must be valid and remain within 0–32 beats.".into());
+        }
+        let start = (start_beats * 60.0 / self.playback.bpm * self.playback.sample_rate) as usize;
+        let end = (end_beats * 60.0 / self.playback.bpm * self.playback.sample_rate) as usize;
+        if end > self.playback.total_frames { return Err("Loop end exceeds the playback duration.".into()); }
+        self.playback.loop_start.store(start, Ordering::Release);
+        self.playback.loop_end.store(end, Ordering::Release);
+        self.playback.loop_enabled.store(enabled, Ordering::Release);
+        Ok(())
+    }
+    pub fn set_metronome(&self, enabled: bool) {
+        self.playback.metronome_enabled.store(enabled, Ordering::Release);
     }
     pub fn seek_beats(&self, beats: f64) -> Result<(), String> {
         if !beats.is_finite() || !(0.0..=MAX_BEATS).contains(&beats) {
@@ -123,7 +142,7 @@ fn build_playback_data(request: RenderRequest, sample_rate: f64) -> Result<Playb
         }
     }
     let total_frames = ((max_end.min(MAX_BEATS) * seconds_per_beat + 0.15) * sample_rate).ceil() as usize;
-    Ok(PlaybackData { voices, total_frames, sample_rate, frame: AtomicUsize::new(0), finished: std::sync::atomic::AtomicBool::new(false), paused: std::sync::atomic::AtomicBool::new(false), bpm: request.bpm })
+    Ok(PlaybackData { voices, total_frames, sample_rate, frame: AtomicUsize::new(0), finished: std::sync::atomic::AtomicBool::new(false), paused: std::sync::atomic::AtomicBool::new(false), bpm: request.bpm, loop_enabled: std::sync::atomic::AtomicBool::new(false), loop_start: AtomicUsize::new(0), loop_end: AtomicUsize::new(total_frames), metronome_enabled: std::sync::atomic::AtomicBool::new(false) })
 }
 
 fn build_stream<T>(
@@ -144,7 +163,12 @@ where
                     for sample in frame.iter_mut() { *sample = T::from_sample(0.0); }
                     continue;
                 }
-                let index = data.frame.fetch_add(1, Ordering::Relaxed);
+                let mut index = data.frame.load(Ordering::Relaxed);
+                if data.loop_enabled.load(Ordering::Relaxed) {
+                    let loop_end = data.loop_end.load(Ordering::Relaxed);
+                    if index >= loop_end { index = data.loop_start.load(Ordering::Relaxed); data.frame.store(index, Ordering::Relaxed); }
+                }
+                data.frame.store(index.saturating_add(1), Ordering::Relaxed);
                 let mut left = 0.0_f32;
                 let mut right = 0.0_f32;
                 if index < data.total_frames {
@@ -162,8 +186,23 @@ where
                         left += sample * voice.left_gain;
                         right += sample * voice.right_gain;
                     }
-                } else {
+                } else if !data.loop_enabled.load(Ordering::Relaxed) {
                     data.finished.store(true, Ordering::Release);
+                }
+                if data.metronome_enabled.load(Ordering::Relaxed) && index < data.total_frames {
+                    let beat_frames = (data.sample_rate * 60.0 / data.bpm) as usize;
+                    if beat_frames > 0 {
+                        let beat_position = index % beat_frames;
+                        let click_frames = (data.sample_rate * 0.035) as usize;
+                        if beat_position < click_frames {
+                            let beat_number = index / beat_frames;
+                            let decay = 1.0 - beat_position as f32 / click_frames.max(1) as f32;
+                            let frequency = if beat_number % 4 == 0 { 1760.0 } else { 1320.0 };
+                            let click = (std::f32::consts::TAU * frequency * beat_position as f32 / data.sample_rate as f32).sin() * decay * 0.18;
+                            left += click;
+                            right += click;
+                        }
+                    }
                 }
                 let left = left.tanh();
                 let right = right.tanh();
