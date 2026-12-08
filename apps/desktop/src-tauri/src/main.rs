@@ -23,6 +23,20 @@ fn start_realtime_preview(request: RenderRequest, state: State<'_, AudioState>) 
 }
 
 #[tauri::command]
+
+#[tauri::command]
+fn realtime_preview_status(state: State<'_, AudioState>) -> Result<bool, String> {
+    let mut active = state.0.lock().map_err(|_| "Audio state lock is unavailable.".to_string())?;
+    match active.as_ref() {
+        Some(playback) if playback.is_playing() => Ok(true),
+        Some(_) => {
+            active.take();
+            Ok(false)
+        }
+        None => Ok(false),
+    }
+}
+
 fn stop_realtime_preview(state: State<'_, AudioState>) -> Result<(), String> {
     let mut active = state.0.lock().map_err(|_| "Audio state lock is unavailable.".to_string())?;
     active.take();
@@ -35,7 +49,8 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             render_midi_preview,
             start_realtime_preview,
-            stop_realtime_preview
+            stop_realtime_preview,
+            realtime_preview_status
         ])
         .run(tauri::generate_context!())
         .expect("error while running SONORA");
