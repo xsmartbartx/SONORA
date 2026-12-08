@@ -33,6 +33,35 @@ fn realtime_preview_status(state: State<'_, AudioState>) -> Result<bool, String>
 }
 
 #[tauri::command]
+fn pause_realtime_preview(state: State<'_, AudioState>) -> Result<(), String> {
+    let active = state.0.lock().map_err(|_| "Audio state lock is unavailable.".to_string())?;
+    let playback = active.as_ref().ok_or_else(|| "No active playback session.".to_string())?;
+    playback.set_paused(true);
+    Ok(())
+}
+
+#[tauri::command]
+fn resume_realtime_preview(state: State<'_, AudioState>) -> Result<(), String> {
+    let active = state.0.lock().map_err(|_| "Audio state lock is unavailable.".to_string())?;
+    let playback = active.as_ref().ok_or_else(|| "No active playback session.".to_string())?;
+    playback.set_paused(false);
+    Ok(())
+}
+
+#[tauri::command]
+fn seek_realtime_preview(position_beats: f64, state: State<'_, AudioState>) -> Result<(), String> {
+    let active = state.0.lock().map_err(|_| "Audio state lock is unavailable.".to_string())?;
+    let playback = active.as_ref().ok_or_else(|| "No active playback session.".to_string())?;
+    playback.seek_beats(position_beats)
+}
+
+#[tauri::command]
+fn realtime_preview_position(state: State<'_, AudioState>) -> Result<f64, String> {
+    let active = state.0.lock().map_err(|_| "Audio state lock is unavailable.".to_string())?;
+    Ok(active.as_ref().map(RealtimePlayback::position_beats).unwrap_or(0.0))
+}
+
+#[tauri::command]
 fn stop_realtime_preview(state: State<'_, AudioState>) -> Result<(), String> {
     let mut active = state.0.lock().map_err(|_| "Audio state lock is unavailable.".to_string())?;
     active.take();
@@ -46,6 +75,10 @@ fn main() {
             render_midi_preview,
             start_realtime_preview,
             stop_realtime_preview,
+            pause_realtime_preview,
+            resume_realtime_preview,
+            seek_realtime_preview,
+            realtime_preview_position,
             realtime_preview_status
         ])
         .run(tauri::generate_context!())
