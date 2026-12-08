@@ -1,0 +1,158 @@
+use crate::{RenderRequest, MAX_BEATS, MAX_NOTES, MAX_TRACKS};
+use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
+use cpal::{FromSample, SampleFormat, SizedSample, Stream, StreamConfig};
+use std::sync::{Arc, atomic::{AtomicUsize, Ordering}};
+
+#[derive(Clone)]
+struct Voice {
+    start_frame: usize,
+    end_frame: usize,
+    frequency: f64,
+    amplitude: f32,
+    left_gain: f32,
+    right_gain: f32,
+}
+
+struct PlaybackData {
+    voices: Vec<Voice>,
+    total_frames: usize,
+    sample_rate: f64,
+    frame: AtomicUsize,
+}
+
+/// Owns the CPAL stream. Keep this value alive while playback should continue.
+pub struct RealtimePlayback {
+    stream: Stream,
+    device_name: String,
+}
+
+impl RealtimePlayback {
+    pub fn device_name(&self) -> &str { &self.device_name }
+    pub fn is_playing(&self) -> bool { let _ = &self.stream; true }
+}
+
+pub fn start_realtime_playback(request: RenderRequest) -> Result<RealtimePlayback, String> {
+    validate(&request)?;
+    let host = cpal::default_host();
+    let device = host.default_output_device().ok_or_else(|| "No default audio output device is available.".to_string())?;
+    let device_name = device.name().unwrap_or_else(|_| "Default audio output".to_string());
+    let supported = device.default_output_config().map_err(|e| format!("Could not query audio output format: {e}"))?;
+    let sample_rate = supported.sample_rate().0 as f64;
+    let channels = supported.channels() as usize;
+    let config: StreamConfig = supported.clone().into();
+    let playback = Arc::new(build_playback_data(request, sample_rate)?);
+    let stream = match supported.sample_format() {
+        SampleFormat::F32 => build_stream::<f32>(&device, &config, channels, playback)?,
+        SampleFormat::I16 => build_stream::<i16>(&device, &config, channels, playback)?,
+        SampleFormat::U16 => build_stream::<u16>(&device, &config, channels, playback)?,
+        format => return Err(format!("Unsupported audio output sample format: {format:?}")),
+    };
+    stream.play().map_err(|e| format!("Could not start audio output stream: {e}"))?;
+    Ok(RealtimePlayback { stream, device_name })
+}
+
+fn validate(request: &RenderRequest) -> Result<(), String> {
+    if !request.bpm.is_finite() || !(40.0..=240.0).contains(&request.bpm) {
+        return Err("BPM must be between 40 and 240.".into());
+    }
+    if !request.duration_beats.is_finite() || request.duration_beats <= 0.0 || request.duration_beats > MAX_BEATS {
+        return Err("Playback duration must be between 0 and 32 beats.".into());
+    }
+    if request.tracks.len() > MAX_TRACKS { return Err("A session can contain at most 32 tracks.".into()); }
+    if request.tracks.iter().map(|t| t.notes.len()).sum::<usize>() > MAX_NOTES {
+        return Err("A session can contain at most 512 notes.".into());
+    }
+    for track in &request.tracks {
+        if !track.volume.is_finite() || !(0.0..=1.0).contains(&track.volume) ||
+            !track.pan.is_finite() || !(-1.0..=1.0).contains(&track.pan) {
+            return Err("Track volume must be 0–1 and pan must be -1–1.".into());
+        }
+        for note in &track.notes {
+            if note.pitch > 127 || !note.start.is_finite() || !note.duration.is_finite() ||
+                note.start < 0.0 || note.duration <= 0.0 || note.start + note.duration > MAX_BEATS ||
+                note.velocity == 0 || note.velocity > 127 {
+                return Err("One or more MIDI notes contain invalid pitch, timing or velocity.".into());
+            }
+        }
+    }
+    Ok(())
+}
+
+fn build_playback_data(request: RenderRequest, sample_rate: f64) -> Result<PlaybackData, String> {
+    let has_solo = request.tracks.iter().any(|t| t.solo && !t.muted);
+    let active = request.tracks.iter().filter(|t| !t.muted && (!has_solo || t.solo));
+    let active_note_count = active.clone().map(|t| t.notes.len()).sum::<usize>().max(1);
+    let normalization = 1.0 / (active_note_count as f32).sqrt();
+    let seconds_per_beat = 60.0 / request.bpm;
+    let mut voices = Vec::with_capacity(active_note_count);
+    let mut max_end = request.duration_beats;
+    for track in active {
+        let angle = (track.pan + 1.0) * std::f32::consts::FRAC_PI_4;
+        for note in &track.notes {
+            let start = note.start * seconds_per_beat;
+            let end = (note.start + note.duration) * seconds_per_beat;
+            max_end = max_end.max(note.start + note.duration);
+            voices.push(Voice {
+                start_frame: (start * sample_rate) as usize,
+                end_frame: (end * sample_rate) as usize,
+                frequency: 440.0 * 2.0_f64.powf((note.pitch as f64 - 69.0) / 12.0),
+                amplitude: (note.velocity as f32 / 127.0) * normalization * 0.24,
+                left_gain: angle.cos() * track.volume,
+                right_gain: angle.sin() * track.volume,
+            });
+        }
+    }
+    let total_frames = ((max_end.min(MAX_BEATS) * seconds_per_beat + 0.15) * sample_rate).ceil() as usize;
+    Ok(PlaybackData { voices, total_frames, sample_rate, frame: AtomicUsize::new(0) })
+}
+
+fn build_stream<T>(
+    device: &cpal::Device,
+    config: &StreamConfig,
+    channels: usize,
+    playback: Arc<PlaybackData>,
+) -> Result<Stream, String>
+where
+    T: SizedSample + FromSample<f32>,
+{
+    let data = playback.clone();
+    device.build_output_stream(
+        config,
+        move |output: &mut [T], _| {
+            for frame in output.chunks_mut(channels) {
+                let index = data.frame.fetch_add(1, Ordering::Relaxed);
+                let mut left = 0.0_f32;
+                let mut right = 0.0_f32;
+                if index < data.total_frames {
+                    let time = index as f64 / data.sample_rate;
+                    for voice in &data.voices {
+                        if index < voice.start_frame || index >= voice.end_frame + (data.sample_rate * 0.12) as usize { continue; }
+                        let elapsed = (index - voice.start_frame) as f64 / data.sample_rate;
+                        let release_start = voice.end_frame;
+                        let attack = (elapsed / 0.008).clamp(0.0, 1.0) as f32;
+                        let release = if index < release_start { 1.0 } else {
+                            ((release_start as f64 + data.sample_rate * 0.12 - index as f64) / (data.sample_rate * 0.12)).clamp(0.0, 1.0) as f32
+                        };
+                        let phase = std::f64::consts::TAU * voice.frequency * elapsed;
+                        let tone = (phase.sin() + (phase * 2.0).sin() * 0.12) as f32;
+                        let sample = tone * attack * release * voice.amplitude;
+                        left += sample * voice.left_gain;
+                        right += sample * voice.right_gain;
+                    }
+                    let _ = time;
+                }
+                let left = left.tanh();
+                let right = right.tanh();
+                for (channel, sample) in frame.iter_mut().enumerate() {
+                    let value = if channels == 1 { (left + right) * 0.5 }
+                        else if channel % channels == 0 { left }
+                        else if channel % channels == 1 { right }
+                        else { 0.0 };
+                    *sample = T::from_sample(value);
+                }
+            }
+        },
+        |error| eprintln!("SONORA audio stream error: {error}"),
+        None,
+    ).map_err(|e| format!("Could not create audio output stream: {e}"))
+}
