@@ -44,9 +44,9 @@ pub fn start_realtime_playback(request: RenderRequest) -> Result<RealtimePlaybac
     let config: StreamConfig = supported.clone().into();
     let playback = Arc::new(build_playback_data(request, sample_rate)?);
     let stream = match supported.sample_format() {
-        SampleFormat::F32 => build_stream::<f32>(&device, &config, channels, playback)?,
-        SampleFormat::I16 => build_stream::<i16>(&device, &config, channels, playback)?,
-        SampleFormat::U16 => build_stream::<u16>(&device, &config, channels, playback)?,
+        SampleFormat::F32 => build_stream::<f32>(&device, &config, channels, playback.clone())?,
+        SampleFormat::I16 => build_stream::<i16>(&device, &config, channels, playback.clone())?,
+        SampleFormat::U16 => build_stream::<u16>(&device, &config, channels, playback.clone())?,
         format => return Err(format!("Unsupported audio output sample format: {format:?}")),
     };
     stream.play().map_err(|e| format!("Could not start audio output stream: {e}"))?;
