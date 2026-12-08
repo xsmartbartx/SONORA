@@ -6,3 +6,18 @@
 .piano-tools{display:flex;align-items:center;gap:12px;padding:10px 13px;margin-bottom:8px}.piano-tools label{display:flex;align-items:center;gap:9px;font:9px 'DM Mono';color:#918b99}.piano-tools select{background:#24212a;border:1px solid #393440;border-radius:5px;color:#ddd5e8;padding:7px 9px;font:10px 'DM Sans'}.piano-tools .muted{margin-left:auto;font-size:9px}.velocity-heading{margin-top:19px}.velocity-lane{padding:9px 14px;max-height:250px;overflow:auto}.velocity-row{display:grid;grid-template-columns:145px 1fr 32px;align-items:center;gap:13px;min-height:31px;border-bottom:1px solid #292630}.velocity-row:last-child{border-bottom:0}.velocity-row>span{font:10px 'DM Mono';color:#c8bfd4}.velocity-row small{color:#77717f;margin-left:6px}.velocity-row input{width:100%;accent-color:#b99bff}.velocity-row b{text-align:right;font:10px 'DM Mono';font-weight:400;color:#aaa2b2}.piano-tools:focus-within,.velocity-row input:focus-visible{outline:2px solid #c2a5ff;outline-offset:2px}@media(max-width:1050px){.piano-tools .muted{display:none}.velocity-row{grid-template-columns:115px 1fr 30px}}
 
 .piano-row{grid-template-columns:45px minmax(0,1fr)}.piano-cells{height:27px;position:relative;display:grid;grid-template-columns:repeat(16,minmax(0,1fr));gap:3px;min-width:0}.piano-cells .step{min-width:0}.midi-note{position:absolute;top:3px;height:21px;min-width:5px;border:1px solid #d5bdff;border-radius:4px;background:linear-gradient(90deg,#a985e8,#7957b6);color:#21172f;display:flex;align-items:center;justify-content:center;overflow:hidden;cursor:ew-resize;touch-action:none;z-index:2;box-shadow:0 1px 5px #0005}.midi-note::after{content:'';position:absolute;right:0;top:0;width:8px;height:100%;background:#e2d0ff88;border-left:1px solid #f0e5ff;cursor:ew-resize}.midi-note span{font:8px 'DM Mono';font-weight:600;pointer-events:none}.midi-note.selected{outline:2px solid #eee2ff;outline-offset:1px}.piano-help{margin:10px 0 0;color:#7f7987;font-size:9px}.midi-note:focus-visible{outline:2px solid #fff;outline-offset:2px}
+
+/* Piano roll navigation and zoom */
+.piano-scroll{max-height:620px;overflow:auto;overscroll-behavior:contain;scrollbar-color:#51485f #1b1920}
+.piano-grid{min-width:100%}
+.piano-cells{height:27px}
+.midi-note{height:calc(100% - 6px)}
+.piano-tools label{white-space:nowrap}
+.piano-tools input[type="range"]{width:86px;accent-color:#b99bff}
+.piano-tools input[type="number"]{width:58px;background:#24212a;border:1px solid #393440;border-radius:5px;color:#ddd5e8;padding:6px;font:10px 'DM Mono'}
+.piano-tools label b{font:9px 'DM Mono';font-weight:400;color:#c4b5dc}
+.range-tools{margin-top:7px;flex-wrap:wrap}
+.range-tools label{gap:7px}
+.range-tools .muted{margin-left:auto}
+.piano-scroll:focus-visible{outline:2px solid #c2a5ff;outline-offset:2px}
+@media(max-width:1050px){.piano-tools{flex-wrap:wrap}.piano-tools input[type="range"]{width:68px}.range-tools .muted{display:none}}
