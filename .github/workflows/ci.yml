@@ -75,9 +75,11 @@ jobs:
             --output "${RUNNER_TEMP}/sonora.tar.gz"
           mkdir -p "${GITHUB_WORKSPACE}"
           tar -xzf "${RUNNER_TEMP}/sonora.tar.gz" --strip-components=1 -C "${GITHUB_WORKSPACE}"
+      - name: Install Linux audio development headers
+        run: sudo apt-get update && sudo apt-get install --yes libasound2-dev
       - uses: actions-rust-lang/setup-rust-toolchain@v1
         with:
           cache: true
           cache-workspaces: apps/desktop/src-tauri/audio-engine
-      - name: Test native audio renderer
-        run: cargo test --manifest-path apps/desktop/src-tauri/audio-engine/Cargo.toml
+      - name: Test native audio renderer and compile CPAL backend
+        run: cargo test --manifest-path apps/desktop/src-tauri/audio-engine/Cargo.toml --features realtime
