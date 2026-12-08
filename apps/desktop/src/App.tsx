@@ -14,6 +14,7 @@ export default function App() {
  const [playing,setPlaying]=useState(false);
  const [rendering,setRendering]=useState(false);
  const [realtimePlaying,setRealtimePlaying]=useState(false);
+ const [realtimePaused,setRealtimePaused]=useState(false);
  const [audioDevice,setAudioDevice]=useState('');
  const [playhead,setPlayhead]=useState(0);
  const audio=useRef<HTMLAudioElement>(null);
@@ -62,15 +63,15 @@ export default function App() {
      notes:t.notes.map(n=>({pitch:n.pitch,start:n.start,duration:n.duration,velocity:n.velocity}))
     }))
    }});
-   setAudioDevice(device);setRealtimePlaying(true);
+   setAudioDevice(device);setRealtimePlaying(true);setRealtimePaused(false);setPlayhead(0);
   }catch(error){window.alert(error instanceof Error?error.message:'Real-time audio is available in the SONORA desktop application.');}
  }
  async function pauseRealtime(){
-  try{await invoke('pause_realtime_preview');}
+  try{await invoke('pause_realtime_preview');setRealtimePaused(true);}
   catch(error){window.alert(error instanceof Error?error.message:'Could not pause audio playback.');}
  }
  async function resumeRealtime(){
-  try{await invoke('resume_realtime_preview');}
+  try{await invoke('resume_realtime_preview');setRealtimePaused(false);}
   catch(error){window.alert(error instanceof Error?error.message:'Could not resume audio playback.');}
  }
  async function seekRealtime(position:number){
@@ -80,7 +81,7 @@ export default function App() {
   catch(error){window.alert(error instanceof Error?error.message:'Could not seek audio playback.');}
  }
  async function stopRealtime(){
-  try{await invoke('stop_realtime_preview');setRealtimePlaying(false);setPlayhead(0);}
+  try{await invoke('stop_realtime_preview');setRealtimePlaying(false);setRealtimePaused(false);setPlayhead(0);}
   catch(error){window.alert(error instanceof Error?error.message:'Could not stop audio playback.');}
  }
  async function renderPreview(){
@@ -107,9 +108,9 @@ export default function App() {
   <input ref={projectFile} type="file" accept=".json,.sonora.json,application/json" hidden onChange={e=>{void openProject(e.target.files?.[0]);e.currentTarget.value='';}}/>
   <section className="workspace"><header className="topbar"><div className="crumb">Workspace <span>/</span> <strong>Studio</strong></div><div className="top-actions"><span className="saved"><i/> Local project</span><button className="button ghost" onClick={()=>projectFile.current?.click()}>Open project</button><button className="button ghost" onClick={()=>downloadProject(project)}>Save project</button><button className="button primary" onClick={()=>{const bytes=encodeMidi(project);const buffer=new ArrayBuffer(bytes.byteLength);new Uint8Array(buffer).set(bytes);downloadBlob(new Blob([buffer],{type:'audio/midi'}),'sonora-session.mid');}}>Export MIDI ↗</button></div></header>
    <div className="content"><section className="hero"><div><div className="eyebrow">MUSIC WORKSPACE <span>•</span> EARLY ACCESS</div><h1>Make room for <em>sound.</em></h1><p>A focused workspace for composing, arranging and developing ideas.</p></div><div className="hero-orb"><div className="orb-core"/><div className="orb-ring ring-one"/><div className="orb-ring ring-two"/></div></section>
-   <section className="transport panel"><div className="transport-left"><button className="play-button" disabled={!audioUrl} onClick={()=>{if(!audio.current)return;if(playing)audio.current.pause();else void audio.current.play().catch(()=>setPlaying(false));}}>{playing?'Ⅱ':'▶'}</button><div className="transport-meta"><strong>{project.name}</strong><span>{realtimePlaying?'Live output · '+audioDevice:(audioName||'No audio imported')}</span></div></div><div className="tempo"><label>BPM</label><input type="number" min="40" max="240" value={project.bpm} onChange={e=>setProject(p=>({...p,updatedAt:new Date().toISOString(),bpm:Math.max(40,Math.min(240,Number(e.target.value)||120))}))}/></div><label className="button ghost import-button">＋ Import audio<input type="file" accept="audio/*" onChange={e=>{importFile(e.target.files?.[0]);e.currentTarget.value='';}}/></label><button className="button ghost" disabled={realtimePlaying||!project.tracks.some(t=>t.kind==='instrument'&&t.notes.length>0)} onClick={()=>void playRealtime()}>Play MIDI</button><button className="button ghost" disabled={!realtimePlaying} onClick={()=>void (playhead>=16?resumeRealtime():pauseRealtime())}>{playhead>=16?'Resume':'Pause'}</button><button className="button ghost" disabled={!realtimePlaying} onClick={()=>void stopRealtime()}>Stop</button><button className="button ghost" disabled={!project.tracks.some(t=>t.kind==='instrument')||rendering} onClick={()=>void renderPreview()}>{rendering?'Rendering…':'Render session'}</button></section>
+   <section className="transport panel"><div className="transport-left"><button className="play-button" disabled={!audioUrl} onClick={()=>{if(!audio.current)return;if(playing)audio.current.pause();else void audio.current.play().catch(()=>setPlaying(false));}}>{playing?'Ⅱ':'▶'}</button><div className="transport-meta"><strong>{project.name}</strong><span>{realtimePlaying?'Live output · '+audioDevice:(audioName||'No audio imported')}</span></div></div><div className="tempo"><label>BPM</label><input type="number" min="40" max="240" value={project.bpm} onChange={e=>setProject(p=>({...p,updatedAt:new Date().toISOString(),bpm:Math.max(40,Math.min(240,Number(e.target.value)||120))}))}/></div><label className="button ghost import-button">＋ Import audio<input type="file" accept="audio/*" onChange={e=>{importFile(e.target.files?.[0]);e.currentTarget.value='';}}/></label><button className="button ghost" disabled={realtimePlaying||!project.tracks.some(t=>t.kind==='instrument'&&t.notes.length>0)} onClick={()=>void playRealtime()}>Play MIDI</button><button className="button ghost" disabled={!realtimePlaying} onClick={()=>void (realtimePaused?resumeRealtime():pauseRealtime())}>{realtimePaused?'Resume':'Pause'}</button><button className="button ghost" disabled={!realtimePlaying} onClick={()=>void stopRealtime()}>Stop</button><button className="button ghost" disabled={!project.tracks.some(t=>t.kind==='instrument')||rendering} onClick={()=>void renderPreview()}>{rendering?'Rendering…':'Render session'}</button></section>
    {realtimePlaying&&<div className="transport-progress panel"><label htmlFor="sonora-playhead">POSITION <b>{playhead.toFixed(1)} / 16 beats</b></label><input id="sonora-playhead" aria-label="Playback position in beats" type="range" min="0" max="16" step="0.1" value={playhead} onChange={e=>void seekRealtime(Number(e.target.value))}/></div>}
-   {audioUrl&&<audio ref={audio} src={audioUrl} controls className="audio-player" onPlay={()=>setPlaying(true)} onEnded={()=>setPlaying(false)} onPause={()=>setPlaying(false)}/ >}
+   {audioUrl&&<audio ref={audio} src={audioUrl} controls className="audio-player" onPlay={()=>setPlaying(true)} onEnded={()=>setPlaying(false)} onPause={()=>setPlaying(false)}/>}
    <div className="section-heading"><div><span className="eyebrow">ARRANGEMENT</span><h2>Session overview</h2></div><span className="muted">{project.tracks.length} tracks · {count} notes</span></div>
    <section className="arrangement panel"><div className="timeline"><span>TRACK</span>{Array.from({length:8},(_,i)=><span key={i}>{String(i+1).padStart(2,'0')}</span>)}</div>{project.tracks.map(t=><button key={t.id} className={'track-row '+(selected===t.id?'selected':'')} onClick={()=>setSelected(t.id)}><span className="track-name"><i style={{background:t.color}}/>{t.name}<small>{t.kind.toUpperCase()}</small></span><span className="track-clips">{t.kind==='audio'?<span className="audio-clip">Imported audio · preview</span>:Array.from({length:4},(_,i)=><i key={i} style={{left:i*25+'%',background:t.color,opacity:.4}}/>)}</span></button>)}<div className="arrangement-foot">Select an instrument track to edit its MIDI notes below.</div></section>
    <div className="section-heading mixer-heading"><div><span className="eyebrow">CHANNEL STRIP</span><h2>Track mixer</h2></div><span className="muted">Volume · pan · mute · solo</span></div>
