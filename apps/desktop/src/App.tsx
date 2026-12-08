@@ -32,7 +32,7 @@ export default function App() {
  const [marquee,setMarquee]=useState<{startBeat:number;endBeat:number;startPitch:number;endPitch:number}|null>(null);
  const marqueeRef=useRef<{startBeat:number;endBeat:number;startPitch:number;endPitch:number}|null>(null);
  const suppressCellClick=useRef(false);
- const dragRef=useRef<{mode:'move'|'resize';ids:string[];startX:number;startY:number;laneWidth:number;notes:Track['notes']}|null>(null);
+ const dragRef=useRef<{mode:'move'|'resize';ids:string[];startX:number;startY:number;laneWidth:number;notes:Track['notes'];beforeNotes:Track['notes']}|null>(null);
  const clipboardRef=useRef<{pitch:number;start:number;duration:number;velocity:number}[]>([]);
  useEffect(()=>{setSelectedNoteIds([]);},[selected]);
  const audio=useRef<HTMLAudioElement>(null);
@@ -144,7 +144,7 @@ export default function App() {
   event.preventDefault();
   event.currentTarget.setPointerCapture(event.pointerId);
   const notes=track.notes.filter(n=>ids.includes(n.id)).map(n=>({...n}));
-  dragRef.current={mode:edge?'resize':'move',ids,startX:event.clientX,startY:event.clientY,laneWidth:bounds.width,notes};
+  dragRef.current={mode:edge?'resize':'move',ids,startX:event.clientX,startY:event.clientY,laneWidth:bounds.width,notes,beforeNotes:track.notes.map(note=>({...note}))};
  }
  function moveNotePointer(event:ReactPointerEvent<HTMLDivElement>){
   const drag=dragRef.current;
@@ -170,7 +170,7 @@ export default function App() {
   const drag=dragRef.current;
   if(drag&&track&&track.kind==='instrument'){
    const changed=JSON.stringify(drag.notes)!==JSON.stringify(track.notes.filter(note=>drag.ids.includes(note.id)));
-   if(changed)pushUndo(track.id,drag.notes);
+   if(changed)pushUndo(track.id,drag.beforeNotes);
   }
   dragRef.current=null;
  }
