@@ -3,13 +3,13 @@ import type { SonoraProject, Track, MidiNote } from './types';
 export function createStarterProject(): SonoraProject {
   const now = new Date().toISOString();
   return { schemaVersion: 1, name: 'Untitled session', bpm: 120, createdAt: now, updatedAt: now, tracks: [
-    { id: 'track-drums', name: 'Drum pattern', kind: 'instrument', color: '#b58cff', muted: false, volume: 0.8, pan: 0, solo: false, notes: [
+    { id: 'track-drums', name: 'Drum pattern', kind: 'instrument', color: '#b58cff', muted: false, volume: 0.8, pan: 0, solo: false, clips: [{ id: 'clip-drums-a', name: 'Pattern A', start: 0, duration: 16 }], notes: [
       { id: 'n1', pitch: 36, start: 0, duration: 1, velocity: 110 },
       { id: 'n2', pitch: 36, start: 4, duration: 1, velocity: 105 },
       { id: 'n3', pitch: 38, start: 8, duration: 1, velocity: 100 },
       { id: 'n4', pitch: 36, start: 12, duration: 1, velocity: 110 },
     ] },
-    { id: 'track-bass', name: 'Bass', kind: 'instrument', color: '#63c7b2', muted: false, volume: 0.8, pan: 0, solo: false, notes: [
+    { id: 'track-bass', name: 'Bass', kind: 'instrument', color: '#63c7b2', muted: false, volume: 0.8, pan: 0, solo: false, clips: [{ id: 'clip-bass-a', name: 'Pattern A', start: 0, duration: 16 }], notes: [
       { id: 'b1', pitch: 36, start: 0, duration: 4, velocity: 95 },
       { id: 'b2', pitch: 36, start: 4, duration: 4, velocity: 95 },
       { id: 'b3', pitch: 39, start: 8, duration: 4, velocity: 95 },
@@ -36,6 +36,7 @@ export function parseProjectJson(raw: string): SonoraProject {
   }
   const normalized = value.tracks.map((track) => ({
     ...track,
+    clips: Array.isArray(track.clips) && track.clips.every(isValidClip) ? track.clips : (track.kind === 'instrument' ? [{ id: `clip-migrated-${track.id}`, name: 'Pattern A', start: 0, duration: 16 }] : []),
     volume: typeof track.volume === 'number' && Number.isFinite(track.volume) ? Math.max(0, Math.min(1, track.volume)) : 0.8,
     pan: typeof track.pan === 'number' && Number.isFinite(track.pan) ? Math.max(-1, Math.min(1, track.pan)) : 0,
     solo: typeof track.solo === 'boolean' ? track.solo : false,
@@ -54,6 +55,10 @@ function isValidNote(value: unknown): value is MidiNote {
     typeof value.duration === 'number' && Number.isFinite(value.duration) && value.duration > 0 &&
     typeof value.velocity === 'number' && Number.isFinite(value.velocity) && value.velocity >= 1 && value.velocity <= 127;
 }
+function isValidClip(value: unknown): boolean {
+  if (!isRecord(value)) return false;
+  return typeof value.id === 'string' && typeof value.name === 'string' && typeof value.start === 'number' && Number.isFinite(value.start) && value.start >= 0 && value.start <= 16 && typeof value.duration === 'number' && Number.isFinite(value.duration) && value.duration > 0 && value.duration <= 16;
+}
 function isValidTrack(value: unknown): value is Track {
   if (!isRecord(value)) return false;
   return typeof value.id === 'string' && typeof value.name === 'string' &&
@@ -63,6 +68,7 @@ function isValidTrack(value: unknown): value is Track {
     (value.pan === undefined || (typeof value.pan === 'number' && Number.isFinite(value.pan) && value.pan >= -1 && value.pan <= 1)) &&
     (value.solo === undefined || typeof value.solo === 'boolean') &&
     Array.isArray(value.notes) && value.notes.every(isValidNote) &&
+    (value.clips === undefined || (Array.isArray(value.clips) && value.clips.every(isValidClip) && value.clips.length <= 2 && new Set(value.clips.map((clip) => (clip as Record<string, unknown>).start)).size === value.clips.length)) &&
     (value.audioUrl === undefined || typeof value.audioUrl === 'string');
 }
 
