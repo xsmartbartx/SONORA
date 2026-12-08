@@ -235,6 +235,7 @@ export default function App() {
   if(!file)return;
   try{
    const loaded=parseProjectJson(await file.text());
+   undoStack.current=[];redoStack.current=[];refreshHistoryState();
    setProject(loaded);
    setSelected(loaded.tracks.find(t=>t.kind==='instrument')?.id??loaded.tracks[0]?.id??'');
    setAudioUrl('');setAudioName('');setPlaying(false);
