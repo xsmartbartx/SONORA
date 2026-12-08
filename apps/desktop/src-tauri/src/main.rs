@@ -25,14 +25,11 @@ fn start_realtime_preview(request: RenderRequest, state: State<'_, AudioState>) 
 #[tauri::command]
 fn realtime_preview_status(state: State<'_, AudioState>) -> Result<bool, String> {
     let mut active = state.0.lock().map_err(|_| "Audio state lock is unavailable.".to_string())?;
-    match active.as_ref() {
-        Some(playback) if playback.is_playing() => Ok(true),
-        Some(_) => {
-            active.take();
-            Ok(false)
-        }
-        None => Ok(false),
+    let is_playing = active.as_ref().map(RealtimePlayback::is_playing).unwrap_or(false);
+    if !is_playing {
+        active.take();
     }
+    Ok(is_playing)
 }
 
 #[tauri::command]
