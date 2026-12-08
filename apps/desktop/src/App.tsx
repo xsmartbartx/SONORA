@@ -20,6 +20,15 @@ export default function App() {
  const track=project.tracks.find(t=>t.id===selected)??project.tracks.find(t=>t.kind==='instrument')??project.tracks[0];
  const count=useMemo(()=>project.tracks.reduce((n,t)=>n+t.notes.length,0),[project]);
  useEffect(()=>()=>{if(audioUrl)URL.revokeObjectURL(audioUrl);},[audioUrl]);
+ useEffect(()=>{
+  if(!realtimePlaying)return;
+  const timer=window.setInterval(()=>{
+   void invoke<boolean>('realtime_preview_status').then(active=>{
+    if(!active)setRealtimePlaying(false);
+   }).catch(()=>setRealtimePlaying(false));
+  },250);
+  return ()=>window.clearInterval(timer);
+ },[realtimePlaying]);
  function update(next:Track){setProject(p=>({...p,updatedAt:new Date().toISOString(),tracks:p.tracks.map(t=>t.id===next.id?next:t)}));}
  function toggle(pitch:number,step:number){
   if(!track||track.kind!=='instrument')return;
