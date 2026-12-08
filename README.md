@@ -25,7 +25,7 @@ The CPAL backend is enabled in the Tauri desktop application and can be compiled
 
     cargo test --manifest-path apps/desktop/src-tauri/audio-engine/Cargo.toml --features realtime
 
-The desktop UI's **Play MIDI**, **Pause/Resume**, **Stop**, and beat-position seek controls require the native Tauri runtime and an available audio output device. Pause preserves the current sample-frame cursor; seek updates that cursor without recreating the output stream. The web-only Vite preview cannot access these native commands.
+The desktop UI's **Play MIDI**, **Pause/Resume**, **Stop**, beat-position seek, **Loop**, and **Metronome** controls require the native Tauri runtime and an available audio output device. Loop playback wraps the sample cursor at the configured beat range; the current UI loops the 16-beat preview. The metronome generates a short accented click on each bar's first beat. The web-only Vite preview cannot access these native commands.
 
 ## Interoperability
 
