@@ -30,3 +30,8 @@ The desktop UI's **Play MIDI**, **Pause/Resume**, **Stop**, beat-position seek, 
 ## Interoperability
 
 Initial interchange targets Standard MIDI, audio files, and project metadata. Native FL Studio .flp writing is out of scope until implemented and validated. Audio stem rendering and audio-to-MIDI transcription will not be claimed until implemented and tested.
+
+
+## Arrangement 2.0
+
+Instrument tracks now support non-destructive 16-beat MIDI clip instances across a 32-beat arrangement. Add, duplicate, move, and remove clip instances while editing their shared source pattern in the Piano Roll. Playback, WAV rendering, and Standard MIDI export expand those instances on the arrangement timeline. Existing schemaVersion 1 projects without clip metadata are migrated to a default clip when opened.
