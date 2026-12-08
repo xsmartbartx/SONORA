@@ -4,7 +4,7 @@ AI-assisted music production workspace.
 
 ## Status
 
-Early development. SONORA currently has a working desktop frontend build, project JSON import/export, MIDI editing/export, local audio preview, and an initial Rust offline MIDI synthesizer. It is an evolving music-production prototype, not yet a complete DAW.
+Early development. SONORA currently has a working desktop frontend build, project JSON import/export, MIDI editing/export, local audio preview, an initial Rust offline MIDI synthesizer, and an experimental CPAL real-time MIDI playback path. It is an evolving music-production prototype, not yet a complete DAW.
 
 ## Implemented
 
@@ -12,19 +12,20 @@ Early development. SONORA currently has a working desktop frontend build, projec
 - Versioned .sonora.json project save and validated open.
 - 16-step MIDI note editor and Standard MIDI File export.
 - Local audio import and playback preview.
-- Native Rust multitrack MIDI-to-WAV offline renderer with per-track volume, equal-power pan, mute and solo, exposed through Tauri.
+- Native Rust multitrack MIDI-to-WAV offline renderer with per-track volume, equal-power pan, mute and solo.
+- Experimental CPAL real-time MIDI playback using the default system output device.
 - FastAPI backend with a provider-neutral generation contract.
 - GitHub Actions for desktop build, API tests, and Rust audio-engine tests.
 
-## Native audio preview
+## Native audio
 
-The Rust audio engine mixes instrument tracks into stereo 44.1 kHz / 16-bit PCM WAV. Each track has volume, equal-power pan, mute and solo controls. It applies BPM timing, note velocity, a simple oscillator tone, and attack/release envelope. Rendering is offline; this is not yet a real-time audio device engine or plugin host.
+The Rust audio engine provides offline stereo 44.1 kHz / 16-bit PCM WAV rendering and an optional CPAL playback backend. Both paths support track gain, equal-power pan, mute and solo. The real-time path opens the system's default output device and plays MIDI notes directly; it currently uses a simple oscillator voice and a bounded session size.
 
-Run its unit tests:
+The CPAL backend is enabled in the Tauri desktop application and can be compiled/tested with:
 
-    cargo test --manifest-path apps/desktop/src-tauri/audio-engine/Cargo.toml
+    cargo test --manifest-path apps/desktop/src-tauri/audio-engine/Cargo.toml --features realtime
 
-The desktop UI invokes this renderer from the Tauri runtime. The web-only Vite preview does not provide the native command.
+The desktop UI's **Play MIDI** and **Stop** controls require the native Tauri runtime and an available audio output device. The web-only Vite preview cannot access these native commands.
 
 ## Interoperability
 
