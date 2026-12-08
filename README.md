@@ -10,7 +10,7 @@ Early development. SONORA currently has a working desktop frontend build, projec
 
 - Desktop shell: Tauri 2, React, TypeScript, Vite.
 - Versioned .sonora.json project save and validated open.
-- 16-step MIDI note editor and Standard MIDI File export.
+- 16-step MIDI note editor with drag-to-resize note lengths, per-note velocity editing, snap-grid quantization (1/4–1/32), and Standard MIDI File export.
 - Local audio import and playback preview.
 - Native Rust multitrack MIDI-to-WAV offline renderer with per-track volume, equal-power pan, mute and solo.
 - Experimental CPAL real-time MIDI playback using the default system output device.
