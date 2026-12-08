@@ -35,4 +35,6 @@ The current renderer and preview path are intentionally bounded to 32 tracks, 51
 - Per-track volume, pan, mute, and solo controls.
 - Native offline WAV rendering and experimental CPAL MIDI playback with pause, resume, stop, and seek.
 
+Arrangement 2.0 stores non-destructive 16-beat clip instances on instrument tracks. A 32-beat timeline supports two clip positions per track; add, duplicate, move, and remove clip instances while retaining one editable source pattern in the Piano Roll. Playback, WAV rendering, and Standard MIDI export expand clip instances onto the arrangement timeline. Older schemaVersion 1 projects without clip metadata are migrated to one clip at beat zero when opened.
+
 The current prototype is not a complete DAW. It does not host VST/AU plugins, render stems, transcribe audio to MIDI, or write native FL Studio project files.
