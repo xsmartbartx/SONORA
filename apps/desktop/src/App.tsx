@@ -23,6 +23,7 @@ export default function App() {
  const [selectedNoteIds,setSelectedNoteIds]=useState<string[]>([]);
  const dragRef=useRef<{mode:'move'|'resize';ids:string[];startX:number;startY:number;laneWidth:number;notes:{id:string;start:number;duration:number;pitch:number}[]}|null>(null);
  const clipboardRef=useRef<{pitch:number;start:number;duration:number;velocity:number}[]>([]);
+ useEffect(()=>{setSelectedNoteIds([]);},[selected]);
  const audio=useRef<HTMLAudioElement>(null);
  const projectFile=useRef<HTMLInputElement>(null);
  const track=project.tracks.find(t=>t.id===selected)??project.tracks.find(t=>t.kind==='instrument')??project.tracks[0];
@@ -63,6 +64,7 @@ export default function App() {
    ids=[noteId];setSelectedNoteIds(ids);
   }
   if(!ids.includes(noteId))return;
+  if(edge){ids=[noteId];setSelectedNoteIds(ids);}
   event.preventDefault();
   event.currentTarget.setPointerCapture(event.pointerId);
   const notes=track.notes.filter(n=>ids.includes(n.id)).map(n=>({id:n.id,start:n.start,duration:n.duration,pitch:n.pitch}));
