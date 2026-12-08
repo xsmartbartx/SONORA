@@ -18,16 +18,19 @@ struct PlaybackData {
     total_frames: usize,
     sample_rate: f64,
     frame: AtomicUsize,
+    finished: std::sync::atomic::AtomicBool,
 }
 
 /// Owns the CPAL stream. Keep this value alive while playback should continue.
 pub struct RealtimePlayback {
     _stream: Stream,
     device_name: String,
+    playback: Arc<PlaybackData>,
 }
 
 impl RealtimePlayback {
     pub fn device_name(&self) -> &str { &self.device_name }
+    pub fn is_playing(&self) -> bool { !self.playback.finished.load(Ordering::Acquire) }
 }
 
 pub fn start_realtime_playback(request: RenderRequest) -> Result<RealtimePlayback, String> {
@@ -47,7 +50,7 @@ pub fn start_realtime_playback(request: RenderRequest) -> Result<RealtimePlaybac
         format => return Err(format!("Unsupported audio output sample format: {format:?}")),
     };
     stream.play().map_err(|e| format!("Could not start audio output stream: {e}"))?;
-    Ok(RealtimePlayback { _stream: stream, device_name })
+    Ok(RealtimePlayback { _stream: stream, device_name, playback })
 }
 
 fn validate(request: &RenderRequest) -> Result<(), String> {
@@ -102,7 +105,7 @@ fn build_playback_data(request: RenderRequest, sample_rate: f64) -> Result<Playb
         }
     }
     let total_frames = ((max_end.min(MAX_BEATS) * seconds_per_beat + 0.15) * sample_rate).ceil() as usize;
-    Ok(PlaybackData { voices, total_frames, sample_rate, frame: AtomicUsize::new(0) })
+    Ok(PlaybackData { voices, total_frames, sample_rate, frame: AtomicUsize::new(0), finished: std::sync::atomic::AtomicBool::new(false) })
 }
 
 fn build_stream<T>(
@@ -137,6 +140,8 @@ where
                         left += sample * voice.left_gain;
                         right += sample * voice.right_gain;
                     }
+                } else {
+                    data.finished.store(true, Ordering::Release);
                 }
                 let left = left.tanh();
                 let right = right.tanh();
