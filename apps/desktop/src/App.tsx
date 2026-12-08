@@ -271,7 +271,8 @@ export default function App() {
    const loaded=parseProjectJson(await file.text());
    undoStack.current=[];redoStack.current=[];refreshHistoryState();
    setProject(loaded);
-   setSelected(loaded.tracks.find(t=>t.kind==='instrument')?.id??loaded.tracks[0]?.id??'');\n   setSelectedClipId(loaded.tracks.find(t=>t.kind==='instrument')?.clips?.[0]?.id??'');
+   setSelected(loaded.tracks.find(t=>t.kind==='instrument')?.id??loaded.tracks[0]?.id??'');
+   setSelectedClipId(loaded.tracks.find(t=>t.kind==='instrument')?.clips?.[0]?.id??'');
    setAudioUrl('');setAudioName('');setPlaying(false);
    if(audio.current)audio.current.pause();
   }catch(error){window.alert(error instanceof Error?error.message:'Unable to open project file.');}
