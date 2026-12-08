@@ -19,6 +19,7 @@ export default function App() {
  const [playhead,setPlayhead]=useState(0);
  const [loopEnabled,setLoopEnabled]=useState(false);
  const [metronomeEnabled,setMetronomeEnabled]=useState(false);
+ const [snap,setSnap]=useState(0.25);
  const audio=useRef<HTMLAudioElement>(null);
  const projectFile=useRef<HTMLInputElement>(null);
  const track=project.tracks.find(t=>t.id===selected)??project.tracks.find(t=>t.kind==='instrument')??project.tracks[0];
@@ -39,6 +40,18 @@ export default function App() {
   if(!track||track.kind!=='instrument')return;
   const old=track.notes.find(n=>n.pitch===pitch&&n.start===step);
   update({...track,notes:old?track.notes.filter(n=>n.id!==old.id):[...track.notes,{id:crypto.randomUUID(),pitch,start:step,duration:1,velocity:96}]});
+ }
+ function updateVelocity(noteId:string,velocity:number){
+  if(!track||track.kind!=='instrument')return;
+  update({...track,notes:track.notes.map(note=>note.id===noteId?{...note,velocity}:note)});
+ }
+ function quantizeNotes(){
+  if(!track||track.kind!=='instrument'||track.notes.length===0)return;
+  const quantum=snap;
+  update({...track,notes:track.notes.map(note=>({...note,
+   start:Math.max(0,Math.round(note.start/quantum)*quantum),
+   duration:Math.max(quantum,Math.round(note.duration/quantum)*quantum)
+  })).sort((a,b)=>a.start-b.start||a.pitch-b.pitch)});
  }
  function importFile(file?:File){
   if(!file)return;
@@ -134,6 +147,8 @@ export default function App() {
     <button className={'mixer-toggle '+(t.solo?'engaged':'')} aria-pressed={t.solo} onClick={()=>update({...t,solo:!t.solo})}>S</button>
    </div>)}</section>
    <div className="section-heading piano-heading"><div><span className="eyebrow">NOTE EDITOR</span><h2>Piano roll <span className="subtle">/ {track?.name??'No track selected'}</span></h2></div><span className="muted">16-step pattern · click cells to toggle notes</span></div>
+   <section className="piano-tools panel"><label>SNAP <select aria-label="MIDI quantization grid" value={snap} onChange={e=>setSnap(Number(e.target.value))}><option value={1}>1/4 · quarter</option><option value={0.5}>1/8 · eighth</option><option value={0.25}>1/16 · sixteenth</option><option value={0.125}>1/32 · thirty-second</option></select></label><button className="button ghost" disabled={track?.kind!=='instrument'||!track.notes.length} onClick={quantizeNotes}>Quantize notes</button><span className="muted">Rounds note starts and lengths to the selected beat division</span></section>
    <section className="piano panel">{track?<div className="piano-grid">{pitches.map(pitch=><div className="piano-row" key={pitch}><span className="key-label">{noteName(pitch)}</span>{Array.from({length:16},(_,step)=><button key={step} aria-label={'Toggle '+noteName(pitch)+' step '+(step+1)} disabled={track.kind!=='instrument'} className={'step '+(track.notes.some(n=>n.pitch===pitch&&n.start===step)?'on':'')+(step%4===0?' bar':'')} onClick={()=>toggle(pitch,step)}/>)}</div>)}</div>:<p className="hint">This project has no tracks yet.</p>}{track?.kind!=='instrument'&&<p className="hint">Choose an instrument track to edit MIDI notes.</p>}</section>
+   {track?.kind==='instrument'&&<><div className="section-heading velocity-heading"><div><span className="eyebrow">MIDI DYNAMICS</span><h2>Velocity lane</h2></div><span className="muted">{track.notes.length} notes · velocity 1–127</span></div><section className="velocity-lane panel">{track.notes.length? [...track.notes].sort((a,b)=>a.start-b.start||a.pitch-b.pitch).map(note=><label className="velocity-row" key={note.id}><span>{noteName(note.pitch)} <small>{note.start.toFixed(3)} beat</small></span><input aria-label={noteName(note.pitch)+' velocity'} type="range" min="1" max="127" value={note.velocity} onChange={e=>updateVelocity(note.id,Number(e.target.value))}/><b>{note.velocity}</b></label>):<p className="hint">Add notes in the piano roll to edit their velocity.</p>}</section></>}
    <footer className="footer-note">Project JSON can be saved and reopened. Audio previews are session-local and are not embedded in project files.</footer></div></section></main>;
 }
