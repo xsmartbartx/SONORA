@@ -15,11 +15,13 @@ Install the Tauri 2 prerequisites for your operating system, then run:
 
 ## Native audio engine
 
-The Tauri command renders the selected instrument track to a WAV preview. The standalone Rust engine can be tested without building the desktop shell:
+The standalone Rust audio engine can be tested without building the desktop shell:
 
-    cargo test --manifest-path src-tauri/audio-engine/Cargo.toml
+    cargo test --manifest-path src-tauri/audio-engine/Cargo.toml --features realtime
 
-The preview renderer is offline and intentionally limited to 512 notes and 32 beats per request. It is not yet a real-time audio engine.
+The engine provides offline MIDI-to-WAV rendering and an experimental CPAL real-time MIDI preview. The Tauri UI exposes **Play MIDI**, **Stop**, and **Render session**. Live playback requires the native Tauri runtime and a working system audio output device; it is not available in a browser-only Vite session.
+
+The current renderer and preview path are intentionally bounded to 32 tracks, 512 notes, and 32 beats. The real-time voice is a simple oscillator, not a sampler or plugin instrument.
 
 ## Current functionality
 
@@ -27,6 +29,7 @@ The preview renderer is offline and intentionally limited to 512 notes and 32 be
 - Export of instrument tracks to Standard MIDI.
 - Save and reopen project data as validated .sonora.json.
 - Import and local playback preview of one audio file.
-- Native Rust rendering of MIDI notes to WAV in the Tauri desktop runtime.
+- Per-track volume, pan, mute, and solo controls.
+- Native offline WAV rendering and experimental CPAL MIDI playback.
 
 The current prototype is not a complete DAW. It does not host VST/AU plugins, render stems, transcribe audio to MIDI, or write native FL Studio project files.
