@@ -28,7 +28,6 @@ pub struct RealtimePlayback {
 
 impl RealtimePlayback {
     pub fn device_name(&self) -> &str { &self.device_name }
-    pub fn is_playing(&self) -> bool { let _ = &self.stream; true }
 }
 
 pub fn start_realtime_playback(request: RenderRequest) -> Result<RealtimePlayback, String> {
@@ -153,4 +152,59 @@ where
         |error| eprintln!("SONORA audio stream error: {error}"),
         None,
     ).map_err(|e| format!("Could not create audio output stream: {e}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{RenderNote, RenderTrack};
+
+    fn note() -> RenderNote {
+        RenderNote { pitch: 60, start: 0.0, duration: 1.0, velocity: 100 }
+    }
+
+    fn track() -> RenderTrack {
+        RenderTrack { notes: vec![note()], volume: 0.8, pan: 0.0, muted: false, solo: false }
+    }
+
+    fn request(tracks: Vec<RenderTrack>) -> RenderRequest {
+        RenderRequest { bpm: 120.0, duration_beats: 4.0, tracks }
+    }
+
+    #[test]
+    fn precomputes_voice_timing_for_device_sample_rate() {
+        let data = build_playback_data(request(vec![track()]), 48_000.0).unwrap();
+        assert_eq!(data.voices.len(), 1);
+        assert_eq!(data.voices[0].start_frame, 0);
+        assert_eq!(data.voices[0].end_frame, 24_000);
+        assert_eq!(data.total_frames, 103_200);
+    }
+
+    #[test]
+    fn muted_tracks_do_not_create_voices() {
+        let mut muted = track();
+        muted.muted = true;
+        let data = build_playback_data(request(vec![muted]), 44_100.0).unwrap();
+        assert!(data.voices.is_empty());
+    }
+
+    #[test]
+    fn solo_filters_other_tracks() {
+        let mut ordinary = track();
+        ordinary.pan = -1.0;
+        let mut solo = track();
+        solo.solo = true;
+        solo.pan = 1.0;
+        let data = build_playback_data(request(vec![ordinary, solo]), 44_100.0).unwrap();
+        assert_eq!(data.voices.len(), 1);
+        assert!(data.voices[0].left_gain < 0.0001);
+        assert!(data.voices[0].right_gain > 0.0);
+    }
+
+    #[test]
+    fn rejects_invalid_track_pan_before_starting_device() {
+        let mut invalid = track();
+        invalid.pan = 2.0;
+        assert!(validate(&request(vec![invalid])).is_err());
+    }
 }
