@@ -2,6 +2,9 @@ use hound::{SampleFormat, WavSpec, WavWriter};
 use serde::Deserialize;
 use std::io::Cursor;
 
+#[cfg(feature = "realtime")]
+pub mod realtime;
+
 const SAMPLE_RATE: u32 = 44_100;
 const MAX_NOTES: usize = 512;
 const MAX_TRACKS: usize = 32;
