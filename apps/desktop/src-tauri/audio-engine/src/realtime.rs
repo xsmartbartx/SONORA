@@ -19,6 +19,8 @@ struct PlaybackData {
     sample_rate: f64,
     frame: AtomicUsize,
     finished: std::sync::atomic::AtomicBool,
+    paused: std::sync::atomic::AtomicBool,
+    bpm: f64,
 }
 
 /// Owns the CPAL stream. Keep this value alive while playback should continue.
@@ -31,6 +33,22 @@ pub struct RealtimePlayback {
 impl RealtimePlayback {
     pub fn device_name(&self) -> &str { &self.device_name }
     pub fn is_playing(&self) -> bool { !self.playback.finished.load(Ordering::Acquire) }
+    pub fn is_paused(&self) -> bool { self.playback.paused.load(Ordering::Acquire) }
+    pub fn set_paused(&self, paused: bool) {
+        self.playback.paused.store(paused, Ordering::Release);
+    }
+    pub fn position_beats(&self) -> f64 {
+        self.playback.frame.load(Ordering::Acquire) as f64 / self.playback.sample_rate * self.playback.bpm / 60.0
+    }
+    pub fn seek_beats(&self, beats: f64) -> Result<(), String> {
+        if !beats.is_finite() || !(0.0..=MAX_BEATS).contains(&beats) {
+            return Err("Seek position must be between 0 and 32 beats.".into());
+        }
+        let frame = (beats * 60.0 / self.playback.bpm * self.playback.sample_rate) as usize;
+        self.playback.frame.store(frame.min(self.playback.total_frames), Ordering::Release);
+        self.playback.finished.store(false, Ordering::Release);
+        Ok(())
+    }
 }
 
 pub fn start_realtime_playback(request: RenderRequest) -> Result<RealtimePlayback, String> {
@@ -105,7 +123,7 @@ fn build_playback_data(request: RenderRequest, sample_rate: f64) -> Result<Playb
         }
     }
     let total_frames = ((max_end.min(MAX_BEATS) * seconds_per_beat + 0.15) * sample_rate).ceil() as usize;
-    Ok(PlaybackData { voices, total_frames, sample_rate, frame: AtomicUsize::new(0), finished: std::sync::atomic::AtomicBool::new(false) })
+    Ok(PlaybackData { voices, total_frames, sample_rate, frame: AtomicUsize::new(0), finished: std::sync::atomic::AtomicBool::new(false), paused: std::sync::atomic::AtomicBool::new(false), bpm: request.bpm })
 }
 
 fn build_stream<T>(
@@ -122,6 +140,10 @@ where
         config,
         move |output: &mut [T], _| {
             for frame in output.chunks_mut(channels) {
+                if data.paused.load(Ordering::Relaxed) {
+                    for sample in frame.iter_mut() { *sample = T::from_sample(0.0); }
+                    continue;
+                }
                 let index = data.frame.fetch_add(1, Ordering::Relaxed);
                 let mut left = 0.0_f32;
                 let mut right = 0.0_f32;
