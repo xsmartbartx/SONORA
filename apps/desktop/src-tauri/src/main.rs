@@ -23,8 +23,6 @@ fn start_realtime_preview(request: RenderRequest, state: State<'_, AudioState>) 
 }
 
 #[tauri::command]
-
-#[tauri::command]
 fn realtime_preview_status(state: State<'_, AudioState>) -> Result<bool, String> {
     let mut active = state.0.lock().map_err(|_| "Audio state lock is unavailable.".to_string())?;
     match active.as_ref() {
@@ -37,6 +35,7 @@ fn realtime_preview_status(state: State<'_, AudioState>) -> Result<bool, String>
     }
 }
 
+#[tauri::command]
 fn stop_realtime_preview(state: State<'_, AudioState>) -> Result<(), String> {
     let mut active = state.0.lock().map_err(|_| "Audio state lock is unavailable.".to_string())?;
     active.take();
