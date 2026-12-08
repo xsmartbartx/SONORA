@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
 import { createStarterProject, downloadBlob, downloadProject, parseProjectJson } from './project';
 import { encodeMidi } from './midi';
 import { invoke } from '@tauri-apps/api/core';
@@ -43,7 +43,7 @@ export default function App() {
   const old=track.notes.find(n=>n.pitch===pitch&&n.start===step);
   update({...track,notes:old?track.notes.filter(n=>n.id!==old.id):[...track.notes,{id:crypto.randomUUID(),pitch,start:step,duration:1,velocity:96}]});
  }
- function beginNoteResize(event:React.PointerEvent<HTMLDivElement>,noteId:string,duration:number){
+ function beginNoteResize(event:ReactPointerEvent<HTMLDivElement>,noteId:string,duration:number){
   const bounds=event.currentTarget.parentElement?.getBoundingClientRect();
   if(!bounds)return;
   const noteBounds=event.currentTarget.getBoundingClientRect();
