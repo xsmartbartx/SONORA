@@ -13,6 +13,8 @@ export default function App() {
  const [audioName,setAudioName]=useState('');
  const [playing,setPlaying]=useState(false);
  const [rendering,setRendering]=useState(false);
+ const [realtimePlaying,setRealtimePlaying]=useState(false);
+ const [audioDevice,setAudioDevice]=useState('');
  const audio=useRef<HTMLAudioElement>(null);
  const projectFile=useRef<HTMLInputElement>(null);
  const track=project.tracks.find(t=>t.id===selected)??project.tracks.find(t=>t.kind==='instrument')??project.tracks[0];
@@ -39,6 +41,23 @@ export default function App() {
    if(audio.current)audio.current.pause();
   }catch(error){window.alert(error instanceof Error?error.message:'Unable to open project file.');}
  }
+ async function playRealtime(){
+  if(!project.tracks.some(t=>t.kind==='instrument'&&t.notes.length>0))return;
+  try{
+   const device=await invoke<string>('start_realtime_preview',{request:{
+    bpm:project.bpm,durationBeats:16,
+    tracks:project.tracks.filter(t=>t.kind==='instrument').map(t=>({
+     volume:t.volume,pan:t.pan,muted:t.muted,solo:t.solo,
+     notes:t.notes.map(n=>({pitch:n.pitch,start:n.start,duration:n.duration,velocity:n.velocity}))
+    }))
+   }});
+   setAudioDevice(device);setRealtimePlaying(true);
+  }catch(error){window.alert(error instanceof Error?error.message:'Real-time audio is available in the SONORA desktop application.');}
+ }
+ async function stopRealtime(){
+  try{await invoke('stop_realtime_preview');setRealtimePlaying(false);}
+  catch(error){window.alert(error instanceof Error?error.message:'Could not stop audio playback.');}
+ }
  async function renderPreview(){
   if(!project.tracks.some(t=>t.kind==='instrument'))return;
   setRendering(true);
@@ -63,7 +82,7 @@ export default function App() {
   <input ref={projectFile} type="file" accept=".json,.sonora.json,application/json" hidden onChange={e=>{void openProject(e.target.files?.[0]);e.currentTarget.value='';}}/>
   <section className="workspace"><header className="topbar"><div className="crumb">Workspace <span>/</span> <strong>Studio</strong></div><div className="top-actions"><span className="saved"><i/> Local project</span><button className="button ghost" onClick={()=>projectFile.current?.click()}>Open project</button><button className="button ghost" onClick={()=>downloadProject(project)}>Save project</button><button className="button primary" onClick={()=>{const bytes=encodeMidi(project);const buffer=new ArrayBuffer(bytes.byteLength);new Uint8Array(buffer).set(bytes);downloadBlob(new Blob([buffer],{type:'audio/midi'}),'sonora-session.mid');}}>Export MIDI ↗</button></div></header>
    <div className="content"><section className="hero"><div><div className="eyebrow">MUSIC WORKSPACE <span>•</span> EARLY ACCESS</div><h1>Make room for <em>sound.</em></h1><p>A focused workspace for composing, arranging and developing ideas.</p></div><div className="hero-orb"><div className="orb-core"/><div className="orb-ring ring-one"/><div className="orb-ring ring-two"/></div></section>
-   <section className="transport panel"><div className="transport-left"><button className="play-button" disabled={!audioUrl} onClick={()=>{if(!audio.current)return;if(playing)audio.current.pause();else void audio.current.play().catch(()=>setPlaying(false));}}>{playing?'Ⅱ':'▶'}</button><div className="transport-meta"><strong>{project.name}</strong><span>{audioName||'No audio imported'}</span></div></div><div className="tempo"><label>BPM</label><input type="number" min="40" max="240" value={project.bpm} onChange={e=>setProject(p=>({...p,updatedAt:new Date().toISOString(),bpm:Math.max(40,Math.min(240,Number(e.target.value)||120))}))}/></div><label className="button ghost import-button">＋ Import audio<input type="file" accept="audio/*" onChange={e=>{importFile(e.target.files?.[0]);e.currentTarget.value='';}}/></label><button className="button ghost" disabled={!project.tracks.some(t=>t.kind==='instrument')||rendering} onClick={()=>void renderPreview()}>{rendering?'Rendering…':'Render session'}</button></section>
+   <section className="transport panel"><div className="transport-left"><button className="play-button" disabled={!audioUrl} onClick={()=>{if(!audio.current)return;if(playing)audio.current.pause();else void audio.current.play().catch(()=>setPlaying(false));}}>{playing?'Ⅱ':'▶'}</button><div className="transport-meta"><strong>{project.name}</strong><span>{realtimePlaying?'Live output · '+audioDevice:(audioName||'No audio imported')}</span></div></div><div className="tempo"><label>BPM</label><input type="number" min="40" max="240" value={project.bpm} onChange={e=>setProject(p=>({...p,updatedAt:new Date().toISOString(),bpm:Math.max(40,Math.min(240,Number(e.target.value)||120))}))}/></div><label className="button ghost import-button">＋ Import audio<input type="file" accept="audio/*" onChange={e=>{importFile(e.target.files?.[0]);e.currentTarget.value='';}}/></label><button className="button ghost" disabled={realtimePlaying||!project.tracks.some(t=>t.kind==='instrument'&&t.notes.length>0)} onClick={()=>void playRealtime()}>Play MIDI</button><button className="button ghost" disabled={!realtimePlaying} onClick={()=>void stopRealtime()}>Stop</button><button className="button ghost" disabled={!project.tracks.some(t=>t.kind==='instrument')||rendering} onClick={()=>void renderPreview()}>{rendering?'Rendering…':'Render session'}</button></section>
    {audioUrl&&<audio ref={audio} src={audioUrl} controls className="audio-player" onPlay={()=>setPlaying(true)} onEnded={()=>setPlaying(false)} onPause={()=>setPlaying(false)}/>}
    <div className="section-heading"><div><span className="eyebrow">ARRANGEMENT</span><h2>Session overview</h2></div><span className="muted">{project.tracks.length} tracks · {count} notes</span></div>
    <section className="arrangement panel"><div className="timeline"><span>TRACK</span>{Array.from({length:8},(_,i)=><span key={i}>{String(i+1).padStart(2,'0')}</span>)}</div>{project.tracks.map(t=><button key={t.id} className={'track-row '+(selected===t.id?'selected':'')} onClick={()=>setSelected(t.id)}><span className="track-name"><i style={{background:t.color}}/>{t.name}<small>{t.kind.toUpperCase()}</small></span><span className="track-clips">{t.kind==='audio'?<span className="audio-clip">Imported audio · preview</span>:Array.from({length:4},(_,i)=><i key={i} style={{left:i*25+'%',background:t.color,opacity:.4}}/>)}</span></button>)}<div className="arrangement-foot">Select an instrument track to edit its MIDI notes below.</div></section>
