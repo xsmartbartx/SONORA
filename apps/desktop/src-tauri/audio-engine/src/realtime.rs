@@ -22,7 +22,7 @@ struct PlaybackData {
 
 /// Owns the CPAL stream. Keep this value alive while playback should continue.
 pub struct RealtimePlayback {
-    stream: Stream,
+    _stream: Stream,
     device_name: String,
 }
 
@@ -47,7 +47,7 @@ pub fn start_realtime_playback(request: RenderRequest) -> Result<RealtimePlaybac
         format => return Err(format!("Unsupported audio output sample format: {format:?}")),
     };
     stream.play().map_err(|e| format!("Could not start audio output stream: {e}"))?;
-    Ok(RealtimePlayback { stream, device_name })
+    Ok(RealtimePlayback { _stream: stream, device_name })
 }
 
 fn validate(request: &RenderRequest) -> Result<(), String> {
