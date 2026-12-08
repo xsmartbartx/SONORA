@@ -19,7 +19,7 @@ The standalone Rust audio engine can be tested without building the desktop shel
 
     cargo test --manifest-path src-tauri/audio-engine/Cargo.toml --features realtime
 
-The engine provides offline MIDI-to-WAV rendering and an experimental CPAL real-time MIDI preview. The Tauri UI exposes **Play MIDI**, **Stop**, and **Render session**. Live playback requires the native Tauri runtime and a working system audio output device; it is not available in a browser-only Vite session.
+The engine provides offline MIDI-to-WAV rendering and an experimental CPAL real-time MIDI preview. The Tauri UI exposes **Play MIDI**, **Pause/Resume**, **Stop**, beat-position seeking, and **Render session**. Pause preserves the playback cursor, and seeking moves the cursor in beat units without rebuilding the CPAL stream. Live playback requires the native Tauri runtime and a working system audio output device; it is not available in a browser-only Vite session.
 
 The current renderer and preview path are intentionally bounded to 32 tracks, 512 notes, and 32 beats. The real-time voice is a simple oscillator, not a sampler or plugin instrument.
 
@@ -30,6 +30,6 @@ The current renderer and preview path are intentionally bounded to 32 tracks, 51
 - Save and reopen project data as validated .sonora.json.
 - Import and local playback preview of one audio file.
 - Per-track volume, pan, mute, and solo controls.
-- Native offline WAV rendering and experimental CPAL MIDI playback.
+- Native offline WAV rendering and experimental CPAL MIDI playback with pause, resume, stop, and seek.
 
 The current prototype is not a complete DAW. It does not host VST/AU plugins, render stems, transcribe audio to MIDI, or write native FL Studio project files.
