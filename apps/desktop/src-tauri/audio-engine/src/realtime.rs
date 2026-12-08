@@ -124,7 +124,6 @@ where
                 let mut left = 0.0_f32;
                 let mut right = 0.0_f32;
                 if index < data.total_frames {
-                    let time = index as f64 / data.sample_rate;
                     for voice in &data.voices {
                         if index < voice.start_frame || index >= voice.end_frame + (data.sample_rate * 0.12) as usize { continue; }
                         let elapsed = (index - voice.start_frame) as f64 / data.sample_rate;
@@ -139,7 +138,6 @@ where
                         left += sample * voice.left_gain;
                         right += sample * voice.right_gain;
                     }
-                    let _ = time;
                 }
                 let left = left.tanh();
                 let right = right.tanh();
