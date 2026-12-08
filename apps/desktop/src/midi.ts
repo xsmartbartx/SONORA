@@ -1,4 +1,5 @@
 import type { SonoraProject, Track } from './types';
+import { expandTrackNotes } from './arrangement';
 
 const PPQ = 480;
 
@@ -36,7 +37,7 @@ function encodeInstrumentTrack(track: Track, channel: number): number[] {
     { tick: 0, bytes: metaText(0x03, track.name), order: -2 },
     { tick: 0, bytes: [0xff, 0x21, 0x01, channel], order: -1 },
   ];
-  for (const note of track.notes) {
+  for (const note of expandTrackNotes(track)) {
     const pitch = Math.max(0, Math.min(127, Math.round(note.pitch)));
     const velocity = Math.max(1, Math.min(127, Math.round(note.velocity)));
     const start = Math.max(0, Math.round(note.start * PPQ));
