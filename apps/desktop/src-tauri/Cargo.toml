@@ -10,4 +10,4 @@ tauri-build = { version = "2", features = [] }
 
 [dependencies]
 tauri = { version = "2", features = [] }
-sonora-audio-engine = { path = "audio-engine" }
+sonora-audio-engine = { path = "audio-engine", features = ["realtime"] }
