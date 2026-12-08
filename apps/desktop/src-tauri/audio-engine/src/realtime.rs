@@ -145,6 +145,10 @@ fn build_playback_data(request: RenderRequest, sample_rate: f64) -> Result<Playb
     Ok(PlaybackData { voices, total_frames, sample_rate, frame: AtomicUsize::new(0), finished: std::sync::atomic::AtomicBool::new(false), paused: std::sync::atomic::AtomicBool::new(false), bpm: request.bpm, loop_enabled: std::sync::atomic::AtomicBool::new(false), loop_start: AtomicUsize::new(0), loop_end: AtomicUsize::new(total_frames), metronome_enabled: std::sync::atomic::AtomicBool::new(false) })
 }
 
+fn loop_cursor(current: usize, enabled: bool, start: usize, end: usize) -> usize {
+    if enabled && current >= end { start } else { current }
+}
+
 fn build_stream<T>(
     device: &cpal::Device,
     config: &StreamConfig,
@@ -163,11 +167,10 @@ where
                     for sample in frame.iter_mut() { *sample = T::from_sample(0.0); }
                     continue;
                 }
-                let mut index = data.frame.load(Ordering::Relaxed);
-                if data.loop_enabled.load(Ordering::Relaxed) {
-                    let loop_end = data.loop_end.load(Ordering::Relaxed);
-                    if index >= loop_end { index = data.loop_start.load(Ordering::Relaxed); data.frame.store(index, Ordering::Relaxed); }
-                }
+                let current = data.frame.load(Ordering::Relaxed);
+                let looping = data.loop_enabled.load(Ordering::Relaxed);
+                let index = loop_cursor(current, looping, data.loop_start.load(Ordering::Relaxed), data.loop_end.load(Ordering::Relaxed));
+                if index != current { data.frame.store(index, Ordering::Relaxed); }
                 data.frame.store(index.saturating_add(1), Ordering::Relaxed);
                 let mut left = 0.0_f32;
                 let mut right = 0.0_f32;
@@ -235,6 +238,13 @@ mod tests {
 
     fn request(tracks: Vec<RenderTrack>) -> RenderRequest {
         RenderRequest { bpm: 120.0, duration_beats: 4.0, tracks }
+    }
+
+    #[test]
+    fn loop_cursor_wraps_at_end_only_when_enabled() {
+        assert_eq!(loop_cursor(100, true, 20, 100), 20);
+        assert_eq!(loop_cursor(99, true, 20, 100), 99);
+        assert_eq!(loop_cursor(100, false, 20, 100), 100);
     }
 
     #[test]
