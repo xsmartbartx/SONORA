@@ -38,3 +38,6 @@ The current renderer and preview path are intentionally bounded to 32 tracks, 51
 Arrangement 2.1 gives each MIDI clip independent note data. The 32-beat timeline supports up to 64 non-overlapping clips per instrument track. Add creates a blank clip; duplicate copies the selected clip's notes with new note IDs. Drag a clip body to move it and drag its right edge to resize it, snapping to the selected grid. The Piano Roll edits only the selected clip. Playback, WAV rendering, and Standard MIDI export expand each clip onto the arrangement timeline. Older schemaVersion 1 projects are migrated by copying their track notes into the initial clip.
 
 The current prototype is not a complete DAW. It does not host VST/AU plugins, render stems, transcribe audio to MIDI, or write native FL Studio project files.
+
+
+Arrangement 3.0 adds horizontal timeline zoom (1×–3×) with horizontal scrolling, plus an editable playback loop region. Set loop start and end in beats; the active real-time loop updates while playback is running. The loop region is constrained to the 32-beat arrangement and follows the selected snap grid.
