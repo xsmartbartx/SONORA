@@ -3,7 +3,7 @@ import { createStarterProject, downloadBlob, downloadProject, parseProjectJson }
 import { encodeMidi } from './midi';
 import { invoke } from '@tauri-apps/api/core';
 import type { SonoraProject, Track } from './types';
-import { ARRANGEMENT_BEATS, getTrackClips, expandTrackNotes } from './arrangement';
+import { ARRANGEMENT_BEATS, getTrackClips, expandTrackNotes, findClipStart, clipsOverlap, MAX_CLIPS_PER_TRACK } from './arrangement';
 
 const noteName = (n:number) => ['C','C#','D','D#','E','F','F#','G','G#','A','A#','B'][n%12]+(Math.floor(n/12)-1);
 export default function App() {
@@ -39,7 +39,7 @@ export default function App() {
  useEffect(()=>{setSelectedNoteIds([]);},[selected]);
  const audio=useRef<HTMLAudioElement>(null);
  const projectFile=useRef<HTMLInputElement>(null);
- const track=project.tracks.find(t=>t.id===selected)??project.tracks.find(t=>t.kind==='instrument')??project.tracks[0];
+ const baseTrack=project.tracks.find(t=>t.id===selected)??project.tracks.find(t=>t.kind==='instrument')??project.tracks[0];\n const activeClip=baseTrack?.kind==='instrument'?(getTrackClips(baseTrack).find(clip=>clip.id===selectedClipId)??getTrackClips(baseTrack)[0]):undefined;\n const track=baseTrack&&activeClip?{...baseTrack,notes:activeClip.notes??baseTrack.notes}:baseTrack;
  const count=useMemo(()=>project.tracks.reduce((n,t)=>n+t.notes.length,0),[project]);
  const visiblePitches=useMemo(()=>Array.from({length:25},(_,i)=>pitchTop-i),[pitchTop]);
  const pianoRowHeight=27*verticalZoom;
@@ -55,37 +55,64 @@ export default function App() {
   return ()=>window.clearInterval(timer);
  },[realtimePlaying]);
  function addClip(){
-  if(!track||track.kind!=='instrument')return;
-  const clips=getTrackClips(track);
-  if(clips.length>=2)return;
-  const start=clips.some(clip=>clip.start===0)?16:0;
-  const clip={id:crypto.randomUUID(),name:start===0?'Pattern A':'Pattern B',start,duration:16};
-  setProject(p=>({...p,updatedAt:new Date().toISOString(),tracks:p.tracks.map(t=>t.id===track.id?{...t,clips:[...clips,clip].sort((a,b)=>a.start-b.start)}:t)}));
-  setSelectedClipId(clip.id);
+  if(!baseTrack||baseTrack.kind!=='instrument')return;
+  const clips=getTrackClips(baseTrack);
+  if(clips.length>=MAX_CLIPS_PER_TRACK)return;
+  const start=findClipStart(clips,16,snap);
+  if(start===null){window.alert('No free 16-beat space remains on this track. Shorten or move an existing clip first.');return;}
+  const clip={id:crypto.randomUUID(),name:`Clip ${clips.length+1}`,start,duration:16,notes:[]};
+  setProject(p=>({...p,updatedAt:new Date().toISOString(),tracks:p.tracks.map(t=>t.id===baseTrack.id?{...t,clips:[...clips,clip].sort((a,b)=>a.start-b.start)}:t)}));
+  setSelectedClipId(clip.id);setSelectedNoteIds([]);
  }
  function duplicateClip(){
-  if(!track||track.kind!=='instrument')return;
-  const clips=getTrackClips(track);const source=clips.find(clip=>clip.id===selectedClipId)??clips[0];
-  if(!source||clips.length>=2)return;
-  const start=source.start===0?16:0;
-  const clip={...source,id:crypto.randomUUID(),name:source.name+' copy',start};
-  setProject(p=>({...p,updatedAt:new Date().toISOString(),tracks:p.tracks.map(t=>t.id===track.id?{...t,clips:[...clips,clip].sort((a,b)=>a.start-b.start)}:t)}));
-  setSelectedClipId(clip.id);
+  if(!baseTrack||baseTrack.kind!=='instrument')return;
+  const clips=getTrackClips(baseTrack);const source=clips.find(clip=>clip.id===selectedClipId)??clips[0];
+  if(!source||clips.length>=MAX_CLIPS_PER_TRACK)return;
+  const start=findClipStart(clips,source.duration,snap);
+  if(start===null){window.alert('No free space is available for this clip. Shorten another clip first.');return;}
+  const clip={...source,id:crypto.randomUUID(),name:source.name+' copy',start,notes:(source.notes??baseTrack.notes).map(note=>({...note,id:crypto.randomUUID()}))};
+  setProject(p=>({...p,updatedAt:new Date().toISOString(),tracks:p.tracks.map(t=>t.id===baseTrack.id?{...t,clips:[...clips,clip].sort((a,b)=>a.start-b.start)}:t)}));
+  setSelectedClipId(clip.id);setSelectedNoteIds([]);
  }
  function removeClip(){
-  if(!track||track.kind!=='instrument')return;
-  const clips=getTrackClips(track);if(clips.length<=1)return;
+  if(!baseTrack||baseTrack.kind!=='instrument')return;
+  const clips=getTrackClips(baseTrack);if(clips.length<=1)return;
   const next=clips.filter(clip=>clip.id!==selectedClipId);
-  setProject(p=>({...p,updatedAt:new Date().toISOString(),tracks:p.tracks.map(t=>t.id===track.id?{...t,clips:next}:t)}));
-  setSelectedClipId(next[0]?.id??'');
+  setProject(p=>({...p,updatedAt:new Date().toISOString(),tracks:p.tracks.map(t=>t.id===baseTrack.id?{...t,clips:next}:t)}));
+  setSelectedClipId(next[0]?.id??'');setSelectedNoteIds([]);
  }
  function moveClip(){
-  if(!track||track.kind!=='instrument')return;
-  const clips=getTrackClips(track);const current=clips.find(clip=>clip.id===selectedClipId);if(!current)return;
-  const target=current.start===0?16:0;
-  if(clips.some(clip=>clip.id!==current.id&&clip.start===target))return;
-  setProject(p=>({...p,updatedAt:new Date().toISOString(),tracks:p.tracks.map(t=>t.id===track.id?{...t,clips:clips.map(clip=>clip.id===current.id?{...clip,start:target}:clip).sort((a,b)=>a.start-b.start)}:t)}));
+  if(!baseTrack||baseTrack.kind!=='instrument')return;
+  const clips=getTrackClips(baseTrack);const current=clips.find(clip=>clip.id===selectedClipId);if(!current)return;
+  const target=findClipStart(clips,current.duration,snap,current.id);
+  if(target===null)return;
+  setProject(p=>({...p,updatedAt:new Date().toISOString(),tracks:p.tracks.map(t=>t.id===baseTrack.id?{...t,clips:clips.map(clip=>clip.id===current.id?{...clip,start:target}:clip).sort((a,b)=>a.start-b.start)}:t)}));
  }
+ function beginClipPointer(event:ReactPointerEvent<HTMLElement>,trackId:string,clipId:string){
+  if(event.button!==0)return;
+  const lane=event.currentTarget.parentElement;
+  const bounds=lane?.getBoundingClientRect();
+  const clipBounds=event.currentTarget.getBoundingClientRect();
+  const source=project.tracks.find(item=>item.id===trackId)?.clips?.find(item=>item.id===clipId);
+  if(!bounds||!source)return;
+  event.preventDefault();event.stopPropagation();
+  event.currentTarget.setPointerCapture(event.pointerId);
+  setSelected(trackId);setSelectedClipId(clipId);setSelectedNoteIds([]);
+  arrangementDragRef.current={trackId,clipId,mode:event.clientX>=clipBounds.right-10?'resize':'move',startX:event.clientX,laneWidth:bounds.width,start:source.start,duration:source.duration};
+ }
+ function moveClipPointer(event:ReactPointerEvent<HTMLElement>){
+  const drag=arrangementDragRef.current;if(!drag)return;
+  const delta=Math.round(((event.clientX-drag.startX)/drag.laneWidth*ARRANGEMENT_BEATS)/snap)*snap;
+  const nextStart=drag.mode==='move'?Math.max(0,Math.min(ARRANGEMENT_BEATS-drag.duration,Math.round((drag.start+delta)/snap)*snap)):drag.start;
+  const nextDuration=drag.mode==='resize'?Math.max(snap,Math.min(16,ARRANGEMENT_BEATS-drag.start,Math.round((drag.duration+delta)/snap)*snap)):drag.duration;
+  const candidate={start:nextStart,duration:nextDuration};
+  const source=project.tracks.find(item=>item.id===drag.trackId);
+  if(!source)return;
+  const others=getTrackClips(source).filter(clip=>clip.id!==drag.clipId);
+  if(others.some(other=>clipsOverlap(candidate,other)))return;
+  setProject(p=>({...p,updatedAt:new Date().toISOString(),tracks:p.tracks.map(t=>t.id!==drag.trackId?t:{...t,clips:getTrackClips(t).map(clip=>clip.id===drag.clipId?{...clip,...candidate}:clip).sort((a,b)=>a.start-b.start)})}));
+ }
+ function endClipPointer(){arrangementDragRef.current=null;}
  function refreshHistoryState(){setCanUndo(undoStack.current.length>0);setCanRedo(redoStack.current.length>0);}
  function pushUndo(trackId:string,notes:Track['notes']){
   undoStack.current.push({trackId,notes:notes.map(note=>({...note}))});
@@ -103,9 +130,14 @@ export default function App() {
   const entry=source.pop();
   if(!entry)return;
   const current=project.tracks.find(item=>item.id===entry.trackId);
-  if(current)destination.push({trackId:entry.trackId,notes:current.notes.map(note=>({...note}))});
-  setProject(p=>({...p,updatedAt:new Date().toISOString(),tracks:p.tracks.map(item=>item.id===entry.trackId?{...item,notes:entry.notes.map(note=>({...note}))}:item)}));
-  setSelected(entry.trackId);setSelectedNoteIds(entry.notes.map(note=>note.id));
+  const currentNotes=current?.clips?.find(clip=>clip.id===entry.clipId)?.notes??current?.notes??[];
+  if(current)destination.push({trackId:entry.trackId,clipId:entry.clipId,notes:currentNotes.map(note=>({...note}))});
+  setProject(p=>({...p,updatedAt:new Date().toISOString(),tracks:p.tracks.map(item=>{
+   if(item.id!==entry.trackId)return item;
+   if(entry.clipId&&item.clips?.some(clip=>clip.id===entry.clipId))return {...item,clips:item.clips.map(clip=>clip.id===entry.clipId?{...clip,notes:entry.notes.map(note=>({...note}))}:clip)};
+   return {...item,notes:entry.notes.map(note=>({...note}))};
+  })}));
+  setSelected(entry.trackId);setSelectedClipId(entry.clipId??'');setSelectedNoteIds(entry.notes.map(note=>note.id));
   refreshHistoryState();
  }
  function undo(){applyHistory('undo');}
@@ -204,7 +236,7 @@ export default function App() {
   const drag=dragRef.current;
   if(drag&&track&&track.kind==='instrument'){
    const changed=JSON.stringify(drag.notes)!==JSON.stringify(track.notes.filter(note=>drag.ids.includes(note.id)));
-   if(changed)pushUndo(track.id,drag.beforeNotes);
+   if(changed)pushUndo(track.id,drag.beforeNotes,selectedClipId);
   }
   dragRef.current=null;
  }
@@ -272,7 +304,7 @@ export default function App() {
    undoStack.current=[];redoStack.current=[];refreshHistoryState();
    setProject(loaded);
    setSelected(loaded.tracks.find(t=>t.kind==='instrument')?.id??loaded.tracks[0]?.id??'');
-   setSelectedClipId(loaded.tracks.find(t=>t.kind==='instrument')?.clips?.[0]?.id??'');
+   setSelectedClipId(loaded.tracks.find(t=>t.kind==='instrument')?.clips?.[0]?.id??'');\n   setSelectedNoteIds([]);
    setAudioUrl('');setAudioName('');setPlaying(false);
    if(audio.current)audio.current.pause();
   }catch(error){window.alert(error instanceof Error?error.message:'Unable to open project file.');}
@@ -346,8 +378,8 @@ export default function App() {
    {realtimePlaying&&<div className="transport-progress panel"><label htmlFor="sonora-playhead">POSITION <b>{playhead.toFixed(1)} / {ARRANGEMENT_BEATS} beats</b></label><input id="sonora-playhead" aria-label="Playback position in beats" type="range" min="0" max={ARRANGEMENT_BEATS} step="0.1" value={playhead} onChange={e=>void seekRealtime(Number(e.target.value))}/></div>}
    {audioUrl&&<audio ref={audio} src={audioUrl} controls className="audio-player" onPlay={()=>setPlaying(true)} onEnded={()=>setPlaying(false)} onPause={()=>setPlaying(false)}/>}
    <div className="section-heading"><div><span className="eyebrow">ARRANGEMENT</span><h2>Session overview</h2></div><span className="muted">{project.tracks.length} tracks · {count} notes</span></div>
-   <section className="arrangement panel"><div className="timeline"><span>TRACK</span>{Array.from({length:8},(_,i)=><span key={i}>{String(i+1).padStart(2,'0')}</span>)}</div>{project.tracks.map(t=><button key={t.id} className={'track-row '+(selected===t.id?'selected':'')} onClick={()=>{setSelected(t.id);setSelectedClipId(t.clips?.[0]?.id??'');}}><span className="track-name"><i style={{background:t.color}}/>{t.name}<small>{t.kind.toUpperCase()}</small></span><span className="track-clips">{t.kind==='audio'?<span className="audio-clip">Imported audio · preview</span>:getTrackClips(t).map(clip=><i key={clip.id} className={clip.id===selectedClipId?'clip-selected':''} title={clip.name+' · beat '+clip.start} style={{left:(clip.start/32*100)+'%',width:(clip.duration/32*100)+'%',background:t.color,opacity:.72}}/>)}</span></button>)}<div className="arrangement-foot">Each clip is a 16-beat instance of the track's Piano Roll pattern. Two clip positions are available in this 32-beat arrangement.</div></section>
-   <section className="clip-toolbar panel">{track?.kind==='instrument'?<select className="clip-select" aria-label="Selected arrangement clip" value={selectedClipId} onChange={e=>setSelectedClipId(e.target.value)}>{getTrackClips(track).map(clip=><option key={clip.id} value={clip.id}>{clip.name} · beat {clip.start}</option>)}</select>:<span className="clip-selection">Select an instrument track</span>}<button className="button ghost" disabled={track?.kind!=='instrument'||getTrackClips(track).length>=2} onClick={addClip}>＋ Add clip</button><button className="button ghost" disabled={track?.kind!=='instrument'||getTrackClips(track).length>=2} onClick={duplicateClip}>Duplicate clip</button><button className="button ghost" disabled={track?.kind!=='instrument'||getTrackClips(track).length<=1} onClick={moveClip}>Move clip to other slot</button><button className="button ghost" disabled={track?.kind!=='instrument'||getTrackClips(track).length<=1} onClick={removeClip}>Remove clip</button></section>
+   <section className="arrangement panel"><div className="timeline"><span>TRACK</span>{Array.from({length:8},(_,i)=><span key={i}>{String(i+1).padStart(2,'0')}</span>)}</div>{project.tracks.map(t=><button key={t.id} className={'track-row '+(selected===t.id?'selected':'')} onClick={()=>{setSelected(t.id);setSelectedClipId(t.clips?.[0]?.id??'');}}><span className="track-name"><i style={{background:t.color}}/>{t.name}<small>{t.kind.toUpperCase()}</small></span><span className="track-clips">{t.kind==='audio'?<span className="audio-clip">Imported audio · preview</span>:getTrackClips(t).map(clip=><i key={clip.id} role="button" tabIndex={0} aria-label={clip.name+' · beat '+clip.start+' · '+clip.duration+' beats. Drag to move; drag right edge to resize.'} className={'arrangement-clip '+(clip.id===selectedClipId&&selected===t.id?'clip-selected':'')} title={clip.name+' · beat '+clip.start+' · '+clip.duration+' beats'} style={{left:(clip.start/32*100)+'%',width:(clip.duration/32*100)+'%',background:t.color,opacity:.82}} onPointerDown={event=>beginClipPointer(event,t.id,clip.id)} onPointerMove={moveClipPointer} onPointerUp={endClipPointer} onPointerCancel={endClipPointer} onKeyDown={event=>{if(event.key==='Enter'||event.key===' '){event.preventDefault();setSelected(t.id);setSelectedClipId(clip.id);}}}/>)}</span></button>)}<div className="arrangement-foot">Clips have independent MIDI content. Drag a clip to move it; drag its right edge to change its length. The 32-beat timeline supports up to 64 non-overlapping clips per track.</div></section>
+   <section className="clip-toolbar panel">{track?.kind==='instrument'?<select className="clip-select" aria-label="Selected arrangement clip" value={selectedClipId} onChange={e=>setSelectedClipId(e.target.value)}>{getTrackClips(track).map(clip=><option key={clip.id} value={clip.id}>{clip.name} · beat {clip.start}</option>)}</select>:<span className="clip-selection">Select an instrument track</span>}<button className="button ghost" disabled={track?.kind!=='instrument'||getTrackClips(track).length>=MAX_CLIPS_PER_TRACK} onClick={addClip}>＋ Add clip</button><button className="button ghost" disabled={track?.kind!=='instrument'||getTrackClips(track).length>=MAX_CLIPS_PER_TRACK} onClick={duplicateClip}>Duplicate clip</button><button className="button ghost" disabled={track?.kind!=='instrument'||getTrackClips(track).length<=1} onClick={moveClip}>Move clip to other slot</button><button className="button ghost" disabled={track?.kind!=='instrument'||getTrackClips(track).length<=1} onClick={removeClip}>Remove clip</button></section>
    <div className="section-heading mixer-heading"><div><span className="eyebrow">CHANNEL STRIP</span><h2>Track mixer</h2></div><span className="muted">Volume · pan · mute · solo</span></div>
    <section className="mixer panel">{project.tracks.map(t=><div className="mixer-row" key={t.id}>
     <div className="mixer-track"><i style={{background:t.color}}/><strong>{t.name}</strong><small>{t.kind.toUpperCase()}</small></div>
@@ -356,9 +388,9 @@ export default function App() {
     <button className={'mixer-toggle '+(t.muted?'engaged':'')} aria-pressed={t.muted} onClick={()=>update({...t,muted:!t.muted})}>M</button>
     <button className={'mixer-toggle '+(t.solo?'engaged':'')} aria-pressed={t.solo} onClick={()=>update({...t,solo:!t.solo})}>S</button>
    </div>)}</section>
-   <div className="section-heading piano-heading"><div><span className="eyebrow">NOTE EDITOR</span><h2>Piano roll <span className="subtle">/ {track?.name??'No track selected'}</span></h2></div><span className="muted">16-beat source pattern · edits apply to every clip instance</span></div>
+   <div className="section-heading piano-heading"><div><span className="eyebrow">NOTE EDITOR</span><h2>Piano roll <span className="subtle">/ {track?.name??'No track selected'}</span></h2></div><span className="muted">{activeClip?.name??'No clip selected'} · independent MIDI clip</span></div>
    <section className="piano-tools panel"><label>GRID <select aria-label="MIDI quantization grid" value={snap} onChange={e=>setSnap(Number(e.target.value))}><option value={1}>1/4 · quarter</option><option value={0.5}>1/8 · eighth</option><option value={0.25}>1/16 · sixteenth</option><option value={0.125}>1/32 · thirty-second</option></select></label><button className="button ghost" disabled={!canUndo} onClick={undo} title="Undo (Ctrl/Cmd+Z)">Undo</button><button className="button ghost" disabled={!canRedo} onClick={redo} title="Redo (Ctrl/Cmd+Shift+Z)">Redo</button><button className="button ghost" disabled={track?.kind!=='instrument'||!track.notes.length} onClick={quantizeNotes}>Quantize notes</button><label>TIME ZOOM <input aria-label="Horizontal piano roll zoom" type="range" min="1" max="3" step="0.25" value={horizontalZoom} onChange={e=>setHorizontalZoom(Number(e.target.value))}/><b>{horizontalZoom.toFixed(2)}×</b></label><label>NOTE ZOOM <input aria-label="Vertical piano roll zoom" type="range" min="0.8" max="1.8" step="0.1" value={verticalZoom} onChange={e=>setVerticalZoom(Number(e.target.value))}/><b>{verticalZoom.toFixed(1)}×</b></label><label>TOP NOTE <select aria-label="Top visible MIDI note" value={pitchTop} onChange={e=>setPitchTop(Number(e.target.value))}><option value={96}>C7</option><option value={84}>C6</option><option value={72}>C5</option><option value={60}>C4</option><option value={48}>C3</option></select></label></section><section className="piano-tools panel range-tools"><label>TIME RANGE <input aria-label="Selection start beat" type="number" min="0" max="15.875" step={snap} value={rangeStart} onChange={e=>setRangeStart(Math.max(0,Math.min(16,Number(e.target.value))))}/><span>to</span><input aria-label="Selection end beat" type="number" min="0.125" max="16" step={snap} value={rangeEnd} onChange={e=>setRangeEnd(Math.max(0,Math.min(16,Number(e.target.value))))}/></label><button className="button ghost" disabled={track?.kind!=='instrument'||!track.notes.length||rangeEnd<=rangeStart} onClick={()=>setSelectedNoteIds(track.notes.filter(n=>n.start<rangeEnd&&n.start+n.duration>rangeStart).map(n=>n.id))}>Select notes in range</button><button className="button ghost" onClick={()=>setSelectedNoteIds([])}>Clear selection</button><span className="muted">Select every note overlapping the beat interval</span></section>
-   <section className="piano panel"><div className="piano-scroll">{track?<div className="piano-grid" style={{width:(horizontalZoom*100)+"%"}}>{visiblePitches.map(pitch=><div className="piano-row" key={pitch} style={{height:pianoRowHeight+"px"}}><span className="key-label">{noteName(pitch)}</span><div className="piano-cells" style={{height:pianoRowHeight+"px"}} onPointerDown={event=>beginMarquee(event,pitch)} onPointerMove={event=>moveMarquee(event,pitch)} onPointerUp={finishMarquee} onPointerCancel={finishMarquee}>{marquee&&pitch>=Math.min(marquee.startPitch,marquee.endPitch)&&pitch<=Math.max(marquee.startPitch,marquee.endPitch)&&<div className="marquee-selection" style={{left:(Math.min(marquee.startBeat,marquee.endBeat)/16*100)+"%",width:(Math.abs(marquee.endBeat-marquee.startBeat)/16*100)+"%"}}/>}{Array.from({length:16},(_,step)=><button key={step} aria-label={'Add '+noteName(pitch)+' at beat '+(step+1)} disabled={track.kind!=='instrument'} className={'step '+(step%4===0?' bar':'')} onClick={()=>handleCellClick(pitch,step)}/>)}{track.notes.filter(note=>note.pitch===pitch).map(note=><div key={note.id} role="button" tabIndex={0} aria-label={noteName(note.pitch)+' note, start '+note.start+', duration '+note.duration+'. Drag right edge to resize.'} className={'midi-note '+(selectedNoteIds.includes(note.id)?'selected':'')} style={{left:(note.start/16*100)+'%',width:(Math.max(0.125,note.duration)/16*100)+'%'}} onPointerDown={event=>beginNotePointer(event,note.id)} onPointerMove={moveNotePointer} onPointerUp={endNotePointer} onPointerCancel={endNotePointer} onKeyDown={event=>{if(event.key==='Enter'||event.key===' '){event.preventDefault();setSelectedNoteIds([note.id]);}}}><span>{note.velocity}</span></div>)}</div></div>)}</div>:<p className="hint">This project has no tracks yet.</p>}{track?.kind!=='instrument'&&<p className="hint">Choose an instrument track to edit MIDI notes.</p>}</div><p className="piano-help">Use time and note zoom to inspect detail. Shift-click notes to multi-select or Shift-drag across the grid to marquee-select notes by time and pitch. Use the time-range selector for beat-based selection. Drag notes to move them; drag the right edge to resize. Undo/Redo: Ctrl/Cmd+Z and Ctrl/Cmd+Shift+Z; copy/paste: Ctrl/Cmd+C and Ctrl/Cmd+V; duplicate: Ctrl/Cmd+D; arrows move by grid/semitone; Delete removes selection.</p></section>
+   <section className="piano panel"><div className="piano-scroll">{track?<div className="piano-grid" style={{width:(horizontalZoom*100)+"%"}}>{visiblePitches.map(pitch=><div className="piano-row" key={pitch} style={{height:pianoRowHeight+"px"}}><span className="key-label">{noteName(pitch)}</span><div className="piano-cells" style={{height:pianoRowHeight+"px"}} onPointerDown={event=>beginMarquee(event,pitch)} onPointerMove={event=>moveMarquee(event,pitch)} onPointerUp={finishMarquee} onPointerCancel={finishMarquee}>{marquee&&pitch>=Math.min(marquee.startPitch,marquee.endPitch)&&pitch<=Math.max(marquee.startPitch,marquee.endPitch)&&<div className="marquee-selection" style={{left:(Math.min(marquee.startBeat,marquee.endBeat)/16*100)+"%",width:(Math.abs(marquee.endBeat-marquee.startBeat)/16*100)+"%"}}/>}{Array.from({length:16},(_,step)=><button key={step} aria-label={'Add '+noteName(pitch)+' at beat '+(step+1)} disabled={track.kind!=='instrument'} className={'step '+(step%4===0?' bar':'')} onClick={()=>handleCellClick(pitch,step)}/>)}{track.notes.filter(note=>note.pitch===pitch).map(note=><div key={note.id} role="button" tabIndex={0} aria-label={noteName(note.pitch)+' note, start '+note.start+', duration '+note.duration+'. Drag right edge to resize.'} className={'midi-note '+(selectedNoteIds.includes(note.id)?'selected':'')} style={{left:(note.start/16*100)+'%',width:(Math.max(0.125,note.duration)/16*100)+'%'}} onPointerDown={event=>beginNotePointer(event,note.id)} onPointerMove={moveNotePointer} onPointerUp={endNotePointer} onPointerCancel={endNotePointer} onKeyDown={event=>{if(event.key==='Enter'||event.key===' '){event.preventDefault();setSelectedNoteIds([note.id]);}}}><span>{note.velocity}</span></div>)}</div></div>)}</div>:<p className="hint">This project has no tracks yet.</p>}{track?.kind!=='instrument'&&<p className="hint">Choose an instrument track to edit MIDI notes.</p>}</div><p className="piano-help">Edit the selected clip independently. Use time and note zoom to inspect detail. Shift-click notes to multi-select or Shift-drag across the grid to marquee-select notes by time and pitch. Use the time-range selector for beat-based selection. Drag notes to move them; drag the right edge to resize. Undo/Redo: Ctrl/Cmd+Z and Ctrl/Cmd+Shift+Z; copy/paste: Ctrl/Cmd+C and Ctrl/Cmd+V; duplicate: Ctrl/Cmd+D; arrows move by grid/semitone; Delete removes selection.</p></section>
    {track?.kind==='instrument'&&<><div className="section-heading velocity-heading"><div><span className="eyebrow">MIDI DYNAMICS</span><h2>Velocity lane</h2></div><span className="muted">{track.notes.length} notes · velocity 1–127</span></div><section className="velocity-lane panel">{track.notes.length? [...track.notes].sort((a,b)=>a.start-b.start||a.pitch-b.pitch).map(note=><label className="velocity-row" key={note.id}><span>{noteName(note.pitch)} <small>{note.start.toFixed(3)} beat</small></span><input aria-label={noteName(note.pitch)+' velocity'} type="range" min="1" max="127" value={note.velocity} onChange={e=>updateVelocity(note.id,Number(e.target.value))}/><b>{note.velocity}</b></label>):<p className="hint">Add notes in the piano roll to edit their velocity.</p>}</section></>}
    <footer className="footer-note">Project JSON can be saved and reopened. Audio previews are session-local and are not embedded in project files.</footer></div></section></main>;
 }
