@@ -1,6 +1,6 @@
 export type TrackKind = 'instrument' | 'audio';
 export interface MidiNote { id: string; pitch: number; start: number; duration: number; velocity: number }
-export interface MidiClip { id: string; name: string; start: number; duration: number }
+export interface MidiClip { id: string; name: string; start: number; duration: number; notes?: MidiNote[] }
 export interface Track {
   id: string; name: string; kind: TrackKind; color: string; muted: boolean;
   volume: number; pan: number; solo: boolean;
