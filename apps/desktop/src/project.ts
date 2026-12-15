@@ -36,7 +36,7 @@ export function parseProjectJson(raw: string): SonoraProject {
   }
   const normalized = value.tracks.map((track) => ({
     ...track,
-    clips: Array.isArray(track.clips) && track.clips.every(isValidClip) ? track.clips : (track.kind === 'instrument' ? [{ id: `clip-migrated-${track.id}`, name: 'Pattern A', start: 0, duration: 16 }] : []),
+    clips: Array.isArray(track.clips) && track.clips.every(isValidClip) ? track.clips.map((clip) => ({ ...clip, notes: clip.notes ?? track.notes.map((note) => ({ ...note })) })) : (track.kind === 'instrument' ? [{ id: `clip-migrated-${track.id}`, name: 'Pattern A', start: 0, duration: 16, notes: track.notes.map((note) => ({ ...note })) }] : []),
     volume: typeof track.volume === 'number' && Number.isFinite(track.volume) ? Math.max(0, Math.min(1, track.volume)) : 0.8,
     pan: typeof track.pan === 'number' && Number.isFinite(track.pan) ? Math.max(-1, Math.min(1, track.pan)) : 0,
     solo: typeof track.solo === 'boolean' ? track.solo : false,
@@ -59,7 +59,7 @@ function isValidClip(value: unknown): boolean {
   if (!isRecord(value)) return false;
   return typeof value.id === 'string' && typeof value.name === 'string' && typeof value.start === 'number' && Number.isFinite(value.start) && value.start >= 0 && value.start <= 16 && typeof value.duration === 'number' && Number.isFinite(value.duration) && value.duration > 0 && value.duration <= 16;
 }
-function isValidTrack(value: unknown): value is Track {
+function clipsOverlapForValidation(a: Record<string, unknown>, b: Record<string, unknown>): boolean {\n  const startA = a.start as number, durationA = a.duration as number, startB = b.start as number, durationB = b.duration as number;\n  return startA < startB + durationB - 1e-8 && startA + durationA > startB + 1e-8;\n}\nfunction isValidTrack(value: unknown): value is Track {
   if (!isRecord(value)) return false;
   return typeof value.id === 'string' && typeof value.name === 'string' &&
     (value.kind === 'instrument' || value.kind === 'audio') &&
@@ -68,7 +68,7 @@ function isValidTrack(value: unknown): value is Track {
     (value.pan === undefined || (typeof value.pan === 'number' && Number.isFinite(value.pan) && value.pan >= -1 && value.pan <= 1)) &&
     (value.solo === undefined || typeof value.solo === 'boolean') &&
     Array.isArray(value.notes) && value.notes.every(isValidNote) &&
-    (value.clips === undefined || (Array.isArray(value.clips) && value.clips.every(isValidClip) && value.clips.length <= 2 && new Set(value.clips.map((clip) => (clip as Record<string, unknown>).start)).size === value.clips.length)) &&
+    (value.clips === undefined || (Array.isArray(value.clips) && value.clips.every(isValidClip) && value.clips.length <= 64 && value.clips.every((clip, index, all) => all.every((other, otherIndex) => index === otherIndex || !clipsOverlapForValidation(clip as Record<string, unknown>, other as Record<string, unknown>))))) &&
     (value.audioUrl === undefined || typeof value.audioUrl === 'string');
 }
 
