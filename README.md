@@ -35,3 +35,6 @@ Initial interchange targets Standard MIDI, audio files, and project metadata. Na
 ## Arrangement 2.0
 
 Instrument tracks now support non-destructive 16-beat MIDI clip instances across a 32-beat arrangement. Add, duplicate, move, and remove clip instances while editing their shared source pattern in the Piano Roll. Playback, WAV rendering, and Standard MIDI export expand those instances on the arrangement timeline. Existing schemaVersion 1 projects without clip metadata are migrated to a default clip when opened.
+
+
+Arrangement 3.0 adds horizontal timeline zoom (1×–3×) with horizontal scrolling, plus an editable playback loop region. Set loop start and end in beats; the active real-time loop updates while playback is running. The loop region is constrained to the 32-beat arrangement and follows the selected snap grid.
