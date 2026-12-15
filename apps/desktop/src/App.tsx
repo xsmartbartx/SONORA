@@ -29,8 +29,9 @@ export default function App() {
  const [selectedNoteIds,setSelectedNoteIds]=useState<string[]>([]);
  const [canUndo,setCanUndo]=useState(false);
  const [canRedo,setCanRedo]=useState(false);
- const undoStack=useRef<{trackId:string;notes:Track['notes']}[]>([]);
- const redoStack=useRef<{trackId:string;notes:Track['notes']}[]>([]);
+ const undoStack=useRef<{trackId:string;clipId?:string;notes:Track['notes']}[]>([]);
+ const redoStack=useRef<{trackId:string;clipId?:string;notes:Track['notes']}[]>([]);
+ const arrangementDragRef=useRef<{trackId:string;clipId:string;mode:'move'|'resize';startX:number;laneWidth:number;start:number;duration:number}|null>(null);
  const [marquee,setMarquee]=useState<{startBeat:number;endBeat:number;startPitch:number;endPitch:number}|null>(null);
  const marqueeRef=useRef<{startBeat:number;endBeat:number;startPitch:number;endPitch:number}|null>(null);
  const suppressCellClick=useRef(false);
@@ -39,7 +40,9 @@ export default function App() {
  useEffect(()=>{setSelectedNoteIds([]);},[selected]);
  const audio=useRef<HTMLAudioElement>(null);
  const projectFile=useRef<HTMLInputElement>(null);
- const baseTrack=project.tracks.find(t=>t.id===selected)??project.tracks.find(t=>t.kind==='instrument')??project.tracks[0];\n const activeClip=baseTrack?.kind==='instrument'?(getTrackClips(baseTrack).find(clip=>clip.id===selectedClipId)??getTrackClips(baseTrack)[0]):undefined;\n const track=baseTrack&&activeClip?{...baseTrack,notes:activeClip.notes??baseTrack.notes}:baseTrack;
+ const baseTrack=project.tracks.find(t=>t.id===selected)??project.tracks.find(t=>t.kind==='instrument')??project.tracks[0];
+ const activeClip=baseTrack?.kind==='instrument'?(getTrackClips(baseTrack).find(clip=>clip.id===selectedClipId)??getTrackClips(baseTrack)[0]):undefined;
+ const track=baseTrack&&activeClip?{...baseTrack,notes:activeClip.notes??baseTrack.notes}:baseTrack;
  const count=useMemo(()=>project.tracks.reduce((n,t)=>n+t.notes.length,0),[project]);
  const visiblePitches=useMemo(()=>Array.from({length:25},(_,i)=>pitchTop-i),[pitchTop]);
  const pianoRowHeight=27*verticalZoom;
@@ -114,15 +117,21 @@ export default function App() {
  }
  function endClipPointer(){arrangementDragRef.current=null;}
  function refreshHistoryState(){setCanUndo(undoStack.current.length>0);setCanRedo(redoStack.current.length>0);}
- function pushUndo(trackId:string,notes:Track['notes']){
-  undoStack.current.push({trackId,notes:notes.map(note=>({...note}))});
+ function pushUndo(trackId:string,notes:Track['notes'],clipId?:string){
+  undoStack.current.push({trackId,clipId,notes:notes.map(note=>({...note}))});
   if(undoStack.current.length>100)undoStack.current.shift();
   redoStack.current=[];refreshHistoryState();
  }
  function update(next:Track,recordHistory=true){
   const previous=project.tracks.find(item=>item.id===next.id);
-  if(recordHistory&&previous&&JSON.stringify(previous.notes)!==JSON.stringify(next.notes))pushUndo(next.id,previous.notes);
-  setProject(p=>({...p,updatedAt:new Date().toISOString(),tracks:p.tracks.map(t=>t.id===next.id?next:t)}));
+  const clip=previous?.clips?.find(item=>item.id===selectedClipId);
+  const previousNotes=clip?.notes??previous?.notes??[];
+  if(recordHistory&&previous&&JSON.stringify(previousNotes)!==JSON.stringify(next.notes))pushUndo(next.id,previousNotes,clip?.id);
+  setProject(p=>({...p,updatedAt:new Date().toISOString(),tracks:p.tracks.map(t=>{
+   if(t.id!==next.id)return t;
+   if(clip&&t.clips?.some(item=>item.id===clip.id))return {...t,...next,notes:t.notes,clips:t.clips.map(item=>item.id===clip.id?{...item,notes:next.notes}:item)};
+   return next;
+  })}));
  }
  function applyHistory(direction:'undo'|'redo'){
   const source=direction==='undo'?undoStack.current:redoStack.current;
@@ -304,7 +313,8 @@ export default function App() {
    undoStack.current=[];redoStack.current=[];refreshHistoryState();
    setProject(loaded);
    setSelected(loaded.tracks.find(t=>t.kind==='instrument')?.id??loaded.tracks[0]?.id??'');
-   setSelectedClipId(loaded.tracks.find(t=>t.kind==='instrument')?.clips?.[0]?.id??'');\n   setSelectedNoteIds([]);
+   setSelectedClipId(loaded.tracks.find(t=>t.kind==='instrument')?.clips?.[0]?.id??'');
+   setSelectedNoteIds([]);
    setAudioUrl('');setAudioName('');setPlaying(false);
    if(audio.current)audio.current.pause();
   }catch(error){window.alert(error instanceof Error?error.message:'Unable to open project file.');}
