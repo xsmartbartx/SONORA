@@ -59,7 +59,11 @@ function isValidClip(value: unknown): boolean {
   if (!isRecord(value)) return false;
   return typeof value.id === 'string' && typeof value.name === 'string' && typeof value.start === 'number' && Number.isFinite(value.start) && value.start >= 0 && value.start <= 16 && typeof value.duration === 'number' && Number.isFinite(value.duration) && value.duration > 0 && value.duration <= 16;
 }
-function clipsOverlapForValidation(a: Record<string, unknown>, b: Record<string, unknown>): boolean {\n  const startA = a.start as number, durationA = a.duration as number, startB = b.start as number, durationB = b.duration as number;\n  return startA < startB + durationB - 1e-8 && startA + durationA > startB + 1e-8;\n}\nfunction isValidTrack(value: unknown): value is Track {
+function clipsOverlapForValidation(a: Record<string, unknown>, b: Record<string, unknown>): boolean {
+  const startA = a.start as number, durationA = a.duration as number, startB = b.start as number, durationB = b.duration as number;
+  return startA < startB + durationB - 1e-8 && startA + durationA > startB + 1e-8;
+}
+function isValidTrack(value: unknown): value is Track {
   if (!isRecord(value)) return false;
   return typeof value.id === 'string' && typeof value.name === 'string' &&
     (value.kind === 'instrument' || value.kind === 'audio') &&
