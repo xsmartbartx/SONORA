@@ -57,7 +57,12 @@ function isValidNote(value: unknown): value is MidiNote {
 }
 function isValidClip(value: unknown): boolean {
   if (!isRecord(value)) return false;
-  return typeof value.id === 'string' && typeof value.name === 'string' && typeof value.start === 'number' && Number.isFinite(value.start) && value.start >= 0 && value.start <= 16 && typeof value.duration === 'number' && Number.isFinite(value.duration) && value.duration > 0 && value.duration <= 16;
+  return typeof value.id === 'string' &&
+    typeof value.name === 'string' &&
+    typeof value.start === 'number' && Number.isFinite(value.start) && value.start >= 0 && value.start <= 32 &&
+    typeof value.duration === 'number' && Number.isFinite(value.duration) && value.duration > 0 && value.duration <= 16 &&
+    value.start + value.duration <= 32 &&
+    (value.notes === undefined || (Array.isArray(value.notes) && value.notes.every(isValidNote)));
 }
 function clipsOverlapForValidation(a: Record<string, unknown>, b: Record<string, unknown>): boolean {
   const startA = a.start as number, durationA = a.duration as number, startB = b.start as number, durationB = b.duration as number;
