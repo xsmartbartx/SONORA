@@ -20,7 +20,7 @@ jobs:
           curl --fail --location --silent --show-error \
             -H "Authorization: Bearer ${GH_TOKEN}" \
             -H "Accept: application/vnd.github+json" \
-            "https://api.github.com/repos/${GITHUB_REPOSITORY}/tarball/refs/heads/main" \
+            "https://api.github.com/repos/${GITHUB_REPOSITORY}/tarball/${GITHUB_SHA}" \
             --output "${RUNNER_TEMP}/sonora.tar.gz"
           mkdir -p "${GITHUB_WORKSPACE}"
           tar -xzf "${RUNNER_TEMP}/sonora.tar.gz" --strip-components=1 -C "${GITHUB_WORKSPACE}"
@@ -46,7 +46,7 @@ jobs:
           curl --fail --location --silent --show-error \
             -H "Authorization: Bearer ${GH_TOKEN}" \
             -H "Accept: application/vnd.github+json" \
-            "https://api.github.com/repos/${GITHUB_REPOSITORY}/tarball/refs/heads/main" \
+            "https://api.github.com/repos/${GITHUB_REPOSITORY}/tarball/${GITHUB_SHA}" \
             --output "${RUNNER_TEMP}/sonora.tar.gz"
           mkdir -p "${GITHUB_WORKSPACE}"
           tar -xzf "${RUNNER_TEMP}/sonora.tar.gz" --strip-components=1 -C "${GITHUB_WORKSPACE}"
@@ -71,7 +71,7 @@ jobs:
           curl --fail --location --silent --show-error \
             -H "Authorization: Bearer ${GH_TOKEN}" \
             -H "Accept: application/vnd.github+json" \
-            "https://api.github.com/repos/${GITHUB_REPOSITORY}/tarball/refs/heads/main" \
+            "https://api.github.com/repos/${GITHUB_REPOSITORY}/tarball/${GITHUB_SHA}" \
             --output "${RUNNER_TEMP}/sonora.tar.gz"
           mkdir -p "${GITHUB_WORKSPACE}"
           tar -xzf "${RUNNER_TEMP}/sonora.tar.gz" --strip-components=1 -C "${GITHUB_WORKSPACE}"
