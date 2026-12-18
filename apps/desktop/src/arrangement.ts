@@ -51,3 +51,41 @@ export function moveClipBetweenTracks(tracks: Track[], clipId: string, targetTra
     return track;
   });
 }
+
+/**
+ * Duplicate a beat range into the immediately following range.
+ * Only complete clips may participate; partial boundary clips are rejected.
+ */
+export function duplicateArrangementSection(tracks: Track[], start: number, end: number): { tracks: Track[]; firstTrackId: string; firstClipId: string } | null {
+  if (!Number.isFinite(start) || !Number.isFinite(end) || start < 0 || end <= start || end > ARRANGEMENT_BEATS) return null;
+  const length = end - start;
+  const destinationEnd = end + length;
+  if (destinationEnd > ARRANGEMENT_BEATS + 1e-8) return null;
+  const plans: { trackId: string; clips: MidiClip[] }[] = [];
+  let firstTrackId = '';
+  let firstClipId = '';
+  for (const track of tracks) {
+    if (track.kind !== 'instrument') continue;
+    const clips = getTrackClips(track);
+    const intersecting = clips.filter((clip) => clip.start < end - 1e-8 && clip.start + clip.duration > start + 1e-8);
+    if (intersecting.some((clip) => clip.start < start - 1e-8 || clip.start + clip.duration > end + 1e-8)) return null;
+    if (intersecting.length === 0) continue;
+    if (clips.length + intersecting.length > MAX_CLIPS_PER_TRACK) return null;
+    const copies = intersecting.map((clip) => ({
+      ...clip,
+      id: crypto.randomUUID(),
+      name: clip.name + ' copy',
+      start: clip.start + length,
+      notes: (clip.notes ?? track.notes).map((note) => ({ ...note, id: crypto.randomUUID() })),
+    }));
+    if (copies.some((copy) => clips.some((existing) => clipsOverlap(copy, existing)))) return null;
+    if (!firstClipId) { firstClipId = copies[0].id; firstTrackId = track.id; }
+    plans.push({ trackId: track.id, clips: copies });
+  }
+  if (plans.length === 0) return null;
+  const tracksWithCopies = tracks.map((track) => {
+    const plan = plans.find((item) => item.trackId === track.id);
+    return plan ? { ...track, clips: [...getTrackClips(track), ...plan.clips].sort((a, b) => a.start - b.start) } : track;
+  });
+  return { tracks: tracksWithCopies, firstTrackId, firstClipId };
+}
