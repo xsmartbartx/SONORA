@@ -40,7 +40,7 @@ export default function App() {
  const arrangementRedoStack=useRef<{tracks:Track[];selected:string;selectedClipId:string}[]>([]);
  const undoStack=useRef<{trackId:string;clipId?:string;notes:Track['notes']}[]>([]);
  const redoStack=useRef<{trackId:string;clipId?:string;notes:Track['notes']}[]>([]);
- const arrangementDragRef=useRef<{trackId:string;clipId:string;mode:'move'|'resize';startX:number;laneWidth:number;start:number;duration:number;beforeTracks:Track[];beforeSelected:string;beforeClipId:string}|null>(null);
+ const arrangementDragRef=useRef<{trackId:string;clipId:string;mode:'move'|'resize';startX:number;laneWidth:number;start:number;duration:number;grabOffsetBeats:number;targetTrackId:string;beforeTracks:Track[];beforeSelected:string;beforeClipId:string}|null>(null);
  const [marquee,setMarquee]=useState<{startBeat:number;endBeat:number;startPitch:number;endPitch:number}|null>(null);
  const marqueeRef=useRef<{startBeat:number;endBeat:number;startPitch:number;endPitch:number}|null>(null);
  const suppressCellClick=useRef(false);
