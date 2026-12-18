@@ -14,6 +14,10 @@ const MAX_BEATS: f64 = 32.0;
 #[serde(rename_all = "camelCase")]
 pub struct RenderNote { pub pitch: u8, pub start: f64, pub duration: f64, pub velocity: u8 }
 
+#[derive(Debug, Clone, Copy, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RenderAutomationPoint { pub beat: f64, pub value: f32 }
+
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RenderTrack {
@@ -26,8 +30,32 @@ pub struct RenderTrack {
     pub muted: bool,
     #[serde(default)]
     pub solo: bool,
+    #[serde(default)]
+    pub volume_automation: Vec<RenderAutomationPoint>,
+    #[serde(default)]
+    pub pan_automation: Vec<RenderAutomationPoint>,
 }
 fn default_volume() -> f32 { 0.8 }
+
+fn validate_automation(points: &[RenderAutomationPoint], min: f32, max: f32) -> bool {
+    points.len() <= 256 && points.iter().enumerate().all(|(index, point)| {
+        point.beat.is_finite() && (0.0..=MAX_BEATS).contains(&point.beat) &&
+        point.value.is_finite() && (min..=max).contains(&point.value) &&
+        (index == 0 || points[index - 1].beat < point.beat)
+    })
+}
+
+fn evaluate_automation(points: &[RenderAutomationPoint], beat: f64, fallback: f32) -> f32 {
+    if points.is_empty() || beat < points[0].beat { return fallback; }
+    let next = points.partition_point(|point| point.beat <= beat);
+    let previous = points[next - 1];
+    if next >= points.len() { return previous.value; }
+    let following = points[next];
+    let span = following.beat - previous.beat;
+    if span <= f64::EPSILON { return following.value; }
+    let amount = ((beat - previous.beat) / span).clamp(0.0, 1.0) as f32;
+    previous.value + (following.value - previous.value) * amount
+}
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -48,6 +76,10 @@ pub fn render_wav(request: RenderRequest) -> Result<Vec<u8>, String> {
         if !track.volume.is_finite() || !(0.0..=1.0).contains(&track.volume) ||
             !track.pan.is_finite() || !(-1.0..=1.0).contains(&track.pan) {
             return Err("Track volume must be 0–1 and pan must be -1–1.".into());
+        }
+        if !validate_automation(&track.volume_automation, 0.0, 1.0) ||
+            !validate_automation(&track.pan_automation, -1.0, 1.0) {
+            return Err("Automation points must be sorted, unique, within 0–32 beats and within their parameter range.".into());
         }
         for note in &track.notes {
             if note.pitch > 127 || !note.start.is_finite() || !note.duration.is_finite() ||
@@ -78,14 +110,17 @@ pub fn render_wav(request: RenderRequest) -> Result<Vec<u8>, String> {
             let mut left = 0.0_f32;
             let mut right = 0.0_f32;
             for track in request.tracks.iter().filter(|track| !track.muted && (!has_solo || track.solo)) {
-                let angle = (track.pan + 1.0) * std::f32::consts::FRAC_PI_4;
-                let left_gain = angle.cos() * track.volume;
-                let right_gain = angle.sin() * track.volume;
                 for note in &track.notes {
                     let start = note.start * seconds_per_beat;
                     let end = (note.start + note.duration) * seconds_per_beat;
                     if time < start || time >= end + 0.12 { continue; }
                     let elapsed = time - start;
+                    let beat = time / seconds_per_beat;
+                    let volume = evaluate_automation(&track.volume_automation, beat, track.volume);
+                    let pan = evaluate_automation(&track.pan_automation, beat, track.pan);
+                    let angle = (pan + 1.0) * std::f32::consts::FRAC_PI_4;
+                    let left_gain = angle.cos() * volume;
+                    let right_gain = angle.sin() * volume;
                     let attack = (elapsed / 0.008).clamp(0.0, 1.0) as f32;
                     let release = ((end + 0.12 - time) / 0.12).clamp(0.0, 1.0) as f32;
                     let envelope = attack * if time <= end { 1.0 } else { release };
@@ -111,11 +146,29 @@ pub fn render_wav(request: RenderRequest) -> Result<Vec<u8>, String> {
 mod tests {
     use super::*;
     fn note() -> RenderNote { RenderNote { pitch: 60, start: 0.0, duration: 0.8, velocity: 100 } }
-    fn track() -> RenderTrack { RenderTrack { notes: vec![note()], volume: 1.0, pan: 0.0, muted: false, solo: false } }
+    fn track() -> RenderTrack { RenderTrack { notes: vec![note()], volume: 1.0, pan: 0.0, muted: false, solo: false, volume_automation: vec![], pan_automation: vec![] } }
     fn request(tracks: Vec<RenderTrack>) -> RenderRequest { RenderRequest { bpm: 120.0, duration_beats: 1.0, tracks } }
     fn samples(wav: Vec<u8>) -> Vec<i16> {
         let mut reader = hound::WavReader::new(Cursor::new(wav)).unwrap();
         reader.samples::<i16>().map(Result::unwrap).collect()
+    }
+
+    #[test]
+    fn automation_interpolates_and_holds_last_value() {
+        let points = vec![RenderAutomationPoint { beat: 2.0, value: 0.2 }, RenderAutomationPoint { beat: 6.0, value: 0.8 }];
+        assert!((evaluate_automation(&points, 1.0, 1.0) - 1.0).abs() < 0.0001);
+        assert!((evaluate_automation(&points, 4.0, 1.0) - 0.5).abs() < 0.0001);
+        assert!((evaluate_automation(&points, 8.0, 1.0) - 0.8).abs() < 0.0001);
+    }
+
+    #[test]
+    fn rejects_unsorted_or_out_of_range_automation() {
+        let mut invalid = track();
+        invalid.volume_automation = vec![RenderAutomationPoint { beat: 4.0, value: 0.5 }, RenderAutomationPoint { beat: 2.0, value: 0.8 }];
+        assert!(render_wav(request(vec![invalid])).is_err());
+        let mut invalid_pan = track();
+        invalid_pan.pan_automation = vec![RenderAutomationPoint { beat: 1.0, value: 2.0 }];
+        assert!(render_wav(request(vec![invalid_pan])).is_err());
     }
 
     #[test]
