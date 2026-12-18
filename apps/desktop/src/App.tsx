@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointer
 import { createStarterProject, downloadBlob, downloadProject, parseProjectJson } from './project';
 import { encodeMidi } from './midi';
 import { invoke } from '@tauri-apps/api/core';
-import type { SonoraProject, Track } from './types';
+import type { SonoraProject, Track, AutomationPoint, AutomationParameter } from './types';
 import { ARRANGEMENT_BEATS, getTrackClips, expandTrackNotes, findClipStart, clipsOverlap, moveClipBetweenTracks, duplicateArrangementSection, moveArrangementSection, stretchArrangementSection, MAX_CLIPS_PER_TRACK } from './arrangement';
 
 const noteName = (n:number) => ['C','C#','D','D#','E','F','F#','G','G#','A','A#','B'][n%12]+(Math.floor(n/12)-1);
@@ -27,6 +27,8 @@ export default function App() {
  const [sectionDestinationStart,setSectionDestinationStart]=useState(16);
  const [sectionNewEnd,setSectionNewEnd]=useState(24);
  const [metronomeEnabled,setMetronomeEnabled]=useState(false);
+ const [automationParameter,setAutomationParameter]=useState<AutomationParameter>('volume');
+ const automationDragRef=useRef<string|null>(null);
  const [snap,setSnap]=useState(0.25);
  const [horizontalZoom,setHorizontalZoom]=useState(1);
  const [verticalZoom,setVerticalZoom]=useState(1);
@@ -120,6 +122,48 @@ export default function App() {
   pushArrangementUndo();
   setProject(p=>({...p,updatedAt:new Date().toISOString(),tracks:p.tracks.map(t=>t.id===baseTrack.id?{...t,clips:clips.map(clip=>clip.id===current.id?{...clip,start:target}:clip).sort((a,b)=>a.start-b.start)}:t)}));
  }
+ function setAutomationPoints(trackId:string,parameter:AutomationParameter,points:AutomationPoint[],recordHistory=false){
+  if(recordHistory)pushArrangementUndo();
+  const sorted=[...points].sort((a,b)=>a.beat-b.beat);
+  setProject(p=>({...p,updatedAt:new Date().toISOString(),tracks:p.tracks.map(item=>item.id===trackId?{...item,automation:{...item.automation,[parameter]:sorted}}:item)}));
+ }
+ function automationCoordinates(event:ReactPointerEvent<HTMLDivElement>){
+  const bounds=event.currentTarget.getBoundingClientRect();
+  const beat=Math.max(0,Math.min(ARRANGEMENT_BEATS,(event.clientX-bounds.left)/bounds.width*ARRANGEMENT_BEATS));
+  const ratio=Math.max(0,Math.min(1,(event.clientY-bounds.top)/bounds.height));
+  const value=automationParameter==='volume'?1-ratio:1-ratio*2;
+  return {beat,value};
+ }
+ function beginAutomationPointer(event:ReactPointerEvent<HTMLDivElement>){
+  if(!baseTrack)return;
+  const pointButton=(event.target as HTMLElement).closest('[data-automation-point]') as HTMLElement|null;
+  if(pointButton){
+   event.preventDefault();event.stopPropagation();
+   const id=pointButton.dataset.automationPoint;
+   if(!id)return;
+   pushArrangementUndo();automationDragRef.current=id;
+   event.currentTarget.setPointerCapture(event.pointerId);
+   return;
+  }
+  const {beat,value}=automationCoordinates(event);
+  const points=baseTrack.automation?.[automationParameter]??[];
+  if(points.length>=256)return;
+  const point={id:crypto.randomUUID(),beat,value};
+  setAutomationPoints(baseTrack.id,automationParameter,[...points,point],true);
+ }
+ function moveAutomationPointer(event:ReactPointerEvent<HTMLDivElement>){
+  const id=automationDragRef.current;if(!id||!baseTrack)return;
+  const {beat,value}=automationCoordinates(event);
+  const points=baseTrack.automation?.[automationParameter]??[];
+  setAutomationPoints(baseTrack.id,automationParameter,points.map(point=>point.id===id?{...point,beat,value}:point));
+ }
+ function endAutomationPointer(){automationDragRef.current=null;}
+ function removeAutomationPoint(id:string){
+  if(!baseTrack)return;
+  const points=baseTrack.automation?.[automationParameter]??[];
+  setAutomationPoints(baseTrack.id,automationParameter,points.filter(point=>point.id!==id),true);
+ }
+ function automationY(value:number){return automationParameter==='volume'?(1-value)*100:((1-value)/2)*100;}
  function duplicateSection(){
   const start=Math.max(0,Math.min(ARRANGEMENT_BEATS-snap,Math.round(sectionStart/snap)*snap));
   const end=Math.max(start+snap,Math.min(ARRANGEMENT_BEATS,Math.round(sectionEnd/snap)*snap));
@@ -416,6 +460,8 @@ export default function App() {
     bpm:project.bpm,durationBeats:ARRANGEMENT_BEATS,
     tracks:project.tracks.filter(t=>t.kind==='instrument').map(t=>({
      volume:t.volume,pan:t.pan,muted:t.muted,solo:t.solo,
+     volumeAutomation:(t.automation?.volume??[]).map(point=>({beat:point.beat,value:point.value})),
+     panAutomation:(t.automation?.pan??[]).map(point=>({beat:point.beat,value:point.value})),
      notes:expandTrackNotes(t).map(n=>({pitch:n.pitch,start:n.start,duration:n.duration,velocity:n.velocity}))
     }))
    }});
@@ -498,6 +544,15 @@ export default function App() {
     <button className={'mixer-toggle '+(t.muted?'engaged':'')} aria-pressed={t.muted} onClick={()=>update({...t,muted:!t.muted})}>M</button>
     <button className={'mixer-toggle '+(t.solo?'engaged':'')} aria-pressed={t.solo} onClick={()=>update({...t,solo:!t.solo})}>S</button>
    </div>)}</section>
+   <section className="automation-panel panel">
+    <div className="automation-header"><div><span className="eyebrow">TRACK AUTOMATION</span><h2>{baseTrack?.name??'Select a track'} · {automationParameter.toUpperCase()}</h2></div><label>PARAMETER <select aria-label="Automation parameter" value={automationParameter} onChange={e=>setAutomationParameter(e.target.value as AutomationParameter)}><option value="volume">Volume</option><option value="pan">Pan</option></select></label></div>
+    {baseTrack&&<><div className="automation-graph" role="application" aria-label="Automation lane. Click to add points and drag points to edit." onPointerDown={beginAutomationPointer} onPointerMove={moveAutomationPointer} onPointerUp={endAutomationPointer} onPointerCancel={endAutomationPointer}>
+     <div className="automation-gridline grid-quarter"/><div className="automation-gridline grid-half"/><div className="automation-gridline grid-three-quarter"/>
+     <svg className="automation-svg" viewBox="0 0 1000 120" preserveAspectRatio="none" aria-hidden="true"><polyline points={(baseTrack.automation?.[automationParameter]??[]).map(point=>point.beat/ARRANGEMENT_BEATS*1000+','+automationY(point.value)*1.2).join(' ')} fill="none" stroke="#c2a5ff" strokeWidth="2.5" vectorEffect="non-scaling-stroke"/></svg>
+     {(baseTrack.automation?.[automationParameter]??[]).map(point=><button type="button" key={point.id} data-automation-point={point.id} className="automation-point" aria-label={'Automation point at beat '+point.beat.toFixed(2)+', value '+point.value.toFixed(2)} title={'Beat '+point.beat.toFixed(2)+' · '+point.value.toFixed(2)} style={{left:(point.beat/ARRANGEMENT_BEATS*100)+'%',top:automationY(point.value)+'%'}}/>)}
+    </div><div className="automation-axis"><span>BAR 1 · 0</span><span>BAR 3 · 8</span><span>BAR 5 · 16</span><span>BAR 7 · 24</span><span>BAR 9 · 32</span></div>
+    <div className="automation-points">{(baseTrack.automation?.[automationParameter]??[]).length? (baseTrack.automation?.[automationParameter]??[]).map(point=><div className="automation-point-row" key={point.id}><label>BEAT <input type="number" min="0" max="32" step="0.125" value={point.beat} onChange={e=>{const value=Math.max(0,Math.min(32,Number(e.target.value)));const points=baseTrack.automation?.[automationParameter]??[];setAutomationPoints(baseTrack.id,automationParameter,points.map(item=>item.id===point.id?{...item,beat:value}:item),true);}}/></label><label>VALUE <input type="number" min={automationParameter==='volume'?0:-1} max="1" step="0.01" value={point.value} onChange={e=>{const value=Math.max(automationParameter==='volume'?0:-1,Math.min(1,Number(e.target.value)));const points=baseTrack.automation?.[automationParameter]??[];setAutomationPoints(baseTrack.id,automationParameter,points.map(item=>item.id===point.id?{...item,value}:item),true);}}/></label><button className="button ghost" onClick={()=>removeAutomationPoint(point.id)}>Remove</button></div>):<p className="hint">Click the lane to add automation points. Drag points to shape the curve. Values interpolate linearly between points; before the first point, the mixer value is used.</p>}</div></>}
+   </section>
    <div className="section-heading piano-heading"><div><span className="eyebrow">NOTE EDITOR</span><h2>Piano roll <span className="subtle">/ {track?.name??'No track selected'}</span></h2></div><span className="muted">{activeClip?.name??'No clip selected'} · independent MIDI clip</span></div>
    <section className="piano-tools panel"><label>GRID <select aria-label="MIDI quantization grid" value={snap} onChange={e=>setSnap(Number(e.target.value))}><option value={1}>1/4 · quarter</option><option value={0.5}>1/8 · eighth</option><option value={0.25}>1/16 · sixteenth</option><option value={0.125}>1/32 · thirty-second</option></select></label><button className="button ghost" disabled={!canUndo} onClick={undo} title="Undo (Ctrl/Cmd+Z)">Undo</button><button className="button ghost" disabled={!canRedo} onClick={redo} title="Redo (Ctrl/Cmd+Shift+Z)">Redo</button><button className="button ghost" disabled={track?.kind!=='instrument'||!track.notes.length} onClick={quantizeNotes}>Quantize notes</button><label>TIME ZOOM <input aria-label="Horizontal piano roll zoom" type="range" min="1" max="3" step="0.25" value={horizontalZoom} onChange={e=>setHorizontalZoom(Number(e.target.value))}/><b>{horizontalZoom.toFixed(2)}×</b></label><label>NOTE ZOOM <input aria-label="Vertical piano roll zoom" type="range" min="0.8" max="1.8" step="0.1" value={verticalZoom} onChange={e=>setVerticalZoom(Number(e.target.value))}/><b>{verticalZoom.toFixed(1)}×</b></label><label>TOP NOTE <select aria-label="Top visible MIDI note" value={pitchTop} onChange={e=>setPitchTop(Number(e.target.value))}><option value={96}>C7</option><option value={84}>C6</option><option value={72}>C5</option><option value={60}>C4</option><option value={48}>C3</option></select></label></section><section className="piano-tools panel range-tools"><label>TIME RANGE <input aria-label="Selection start beat" type="number" min="0" max="15.875" step={snap} value={rangeStart} onChange={e=>setRangeStart(Math.max(0,Math.min(16,Number(e.target.value))))}/><span>to</span><input aria-label="Selection end beat" type="number" min="0.125" max="16" step={snap} value={rangeEnd} onChange={e=>setRangeEnd(Math.max(0,Math.min(16,Number(e.target.value))))}/></label><button className="button ghost" disabled={track?.kind!=='instrument'||!track.notes.length||rangeEnd<=rangeStart} onClick={()=>setSelectedNoteIds(track.notes.filter(n=>n.start<rangeEnd&&n.start+n.duration>rangeStart).map(n=>n.id))}>Select notes in range</button><button className="button ghost" onClick={()=>setSelectedNoteIds([])}>Clear selection</button><span className="muted">Select every note overlapping the beat interval</span></section>
    <section className="piano panel"><div className="piano-scroll">{track?<div className="piano-grid" style={{width:(horizontalZoom*100)+"%"}}>{visiblePitches.map(pitch=><div className="piano-row" key={pitch} style={{height:pianoRowHeight+"px"}}><span className="key-label">{noteName(pitch)}</span><div className="piano-cells" style={{height:pianoRowHeight+"px"}} onPointerDown={event=>beginMarquee(event,pitch)} onPointerMove={event=>moveMarquee(event,pitch)} onPointerUp={finishMarquee} onPointerCancel={finishMarquee}>{marquee&&pitch>=Math.min(marquee.startPitch,marquee.endPitch)&&pitch<=Math.max(marquee.startPitch,marquee.endPitch)&&<div className="marquee-selection" style={{left:(Math.min(marquee.startBeat,marquee.endBeat)/16*100)+"%",width:(Math.abs(marquee.endBeat-marquee.startBeat)/16*100)+"%"}}/>}{Array.from({length:16},(_,step)=><button key={step} aria-label={'Add '+noteName(pitch)+' at beat '+(step+1)} disabled={track.kind!=='instrument'} className={'step '+(step%4===0?' bar':'')} onClick={()=>handleCellClick(pitch,step)}/>)}{track.notes.filter(note=>note.pitch===pitch).map(note=><div key={note.id} role="button" tabIndex={0} aria-label={noteName(note.pitch)+' note, start '+note.start+', duration '+note.duration+'. Drag right edge to resize.'} className={'midi-note '+(selectedNoteIds.includes(note.id)?'selected':'')} style={{left:(note.start/16*100)+'%',width:(Math.max(0.125,note.duration)/16*100)+'%'}} onPointerDown={event=>beginNotePointer(event,note.id)} onPointerMove={moveNotePointer} onPointerUp={endNotePointer} onPointerCancel={endNotePointer} onKeyDown={event=>{if(event.key==='Enter'||event.key===' '){event.preventDefault();setSelectedNoteIds([note.id]);}}}><span>{note.velocity}</span></div>)}</div></div>)}</div>:<p className="hint">This project has no tracks yet.</p>}{track?.kind!=='instrument'&&<p className="hint">Choose an instrument track to edit MIDI notes.</p>}</div><p className="piano-help">Edit the selected clip independently. Use time and note zoom to inspect detail. Shift-click notes to multi-select or Shift-drag across the grid to marquee-select notes by time and pitch. Use the time-range selector for beat-based selection. Drag notes to move them; drag the right edge to resize. Undo/Redo: Ctrl/Cmd+Z and Ctrl/Cmd+Shift+Z; copy/paste: Ctrl/Cmd+C and Ctrl/Cmd+V; duplicate: Ctrl/Cmd+D; arrows move by grid/semitone; Delete removes selection.</p></section>
