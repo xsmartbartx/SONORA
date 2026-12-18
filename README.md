@@ -57,3 +57,8 @@ Select a beat range and duplicate its complete MIDI clips into the immediately f
 ## Arrangement 3.4
 
 Move a selected beat section to a chosen destination start. All complete MIDI clips in the source range move together while preserving clip IDs, note IDs, and musical content. The operation validates section boundaries, destination capacity, source/destination overlap, and collisions with clips outside the moved section. One move is one arrangement Undo/Redo operation.
+
+
+## Arrangement 3.5
+
+Proportionally stretch or compress a selected beat section by setting its new end beat. Complete clips scale in position and duration; MIDI notes scale in start and duration while preserving IDs, pitch, and velocity. All values quantize to the active snap grid. Invalid boundary clips, clips over 16 beats, notes outside transformed clips, timeline overflow, and clip collisions reject the operation. One transformation is one arrangement Undo/Redo step.
