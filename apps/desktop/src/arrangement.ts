@@ -89,3 +89,47 @@ export function duplicateArrangementSection(tracks: Track[], start: number, end:
   });
   return { tracks: tracksWithCopies, firstTrackId, firstClipId };
 }
+
+
+/**
+ * Move every complete MIDI clip in a section to a same-length destination range.
+ * Clip and note IDs are preserved. Partial boundary clips and collisions are rejected.
+ */
+export function moveArrangementSection(tracks: Track[], start: number, end: number, destinationStart: number): { tracks: Track[]; firstTrackId: string; firstClipId: string } | null {
+  if (![start, end, destinationStart].every(Number.isFinite) || start < 0 || end <= start || end > ARRANGEMENT_BEATS) return null;
+  const length = end - start;
+  const destinationEnd = destinationStart + length;
+  if (destinationStart < 0 || destinationEnd > ARRANGEMENT_BEATS + 1e-8) return null;
+  if (Math.abs(destinationStart - start) < 1e-8) return null;
+  if (destinationStart < end - 1e-8 && destinationEnd > start + 1e-8) return null;
+
+  const plans: { trackId: string; clips: MidiClip[] }[] = [];
+  let firstTrackId = '';
+  let firstClipId = '';
+
+  for (const track of tracks) {
+    if (track.kind !== 'instrument') continue;
+    const clips = getTrackClips(track);
+    const intersecting = clips.filter((clip) => clip.start < end - 1e-8 && clip.start + clip.duration > start + 1e-8);
+    if (intersecting.length === 0) continue;
+    if (intersecting.some((clip) => clip.start < start - 1e-8 || clip.start + clip.duration > end + 1e-8)) return null;
+
+    const movingIds = new Set(intersecting.map((clip) => clip.id));
+    const stationary = clips.filter((clip) => !movingIds.has(clip.id));
+    const moved = intersecting.map((clip) => ({ ...clip, start: destinationStart + (clip.start - start) }));
+    if (moved.some((clip) => stationary.some((other) => clipsOverlap(clip, other)))) return null;
+
+    if (!firstClipId) {
+      firstTrackId = track.id;
+      firstClipId = moved[0].id;
+    }
+    plans.push({ trackId: track.id, clips: [...stationary, ...moved].sort((a, b) => a.start - b.start) });
+  }
+
+  if (plans.length === 0) return null;
+  const updatedTracks = tracks.map((track) => {
+    const plan = plans.find((item) => item.trackId === track.id);
+    return plan ? { ...track, clips: plan.clips } : track;
+  });
+  return { tracks: updatedTracks, firstTrackId, firstClipId };
+}
