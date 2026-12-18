@@ -53,3 +53,7 @@ MIDI clips can now be dragged between instrument tracks as well as repositioned 
 ## Arrangement 3.3
 
 Select a beat range and duplicate its complete MIDI clips into the immediately following range. The operation preserves musical content with independent clip/note IDs and validates section boundaries, timeline capacity, clip collisions, and per-track limits. A separate **Loop selected section** action sets the real-time playback loop to the selected beat range.
+
+## Arrangement 3.4
+
+Move a selected beat section to a chosen destination start. All complete MIDI clips in the source range move together while preserving clip IDs, note IDs, and musical content. The operation validates section boundaries, destination capacity, source/destination overlap, and collisions with clips outside the moved section. One move is one arrangement Undo/Redo operation.
