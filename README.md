@@ -48,3 +48,8 @@ Arrangement clip operations now have a separate 100-step Undo/Redo history. Add,
 ## Arrangement 3.2
 
 MIDI clips can now be dragged between instrument tracks as well as repositioned along the timeline. Transfers preserve clip note data, respect snap quantization, reject overlaps and enforce the per-track clip limit. Empty instrument tracks remain valid after their last clip is moved. The complete drag is recorded as one arrangement history operation.
+
+
+## Arrangement 3.3
+
+Select a beat range and duplicate its complete MIDI clips into the immediately following range. The operation preserves musical content with independent clip/note IDs and validates section boundaries, timeline capacity, clip collisions, and per-track limits. A separate **Loop selected section** action sets the real-time playback loop to the selected beat range.
