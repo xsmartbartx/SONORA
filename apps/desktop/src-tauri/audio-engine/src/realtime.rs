@@ -1,4 +1,4 @@
-use crate::{RenderRequest, MAX_BEATS, MAX_NOTES, MAX_TRACKS};
+use crate::{RenderAutomationPoint, RenderRequest, MAX_BEATS, MAX_NOTES, MAX_TRACKS};
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{FromSample, SampleFormat, SizedSample, Stream, StreamConfig};
 use std::sync::{Arc, atomic::{AtomicUsize, Ordering}};
@@ -9,8 +9,10 @@ struct Voice {
     end_frame: usize,
     frequency: f64,
     amplitude: f32,
-    left_gain: f32,
-    right_gain: f32,
+    base_volume: f32,
+    base_pan: f32,
+    volume_automation: Arc<Vec<RenderAutomationPoint>>,
+    pan_automation: Arc<Vec<RenderAutomationPoint>>,
 }
 
 struct PlaybackData {
@@ -90,6 +92,24 @@ pub fn start_realtime_playback(request: RenderRequest) -> Result<RealtimePlaybac
     Ok(RealtimePlayback { _stream: stream, device_name, playback })
 }
 
+fn validate_automation(points: &[RenderAutomationPoint], min: f32, max: f32) -> bool {
+    points.len() <= 256 && points.iter().enumerate().all(|(index, point)| {
+        point.beat.is_finite() && (0.0..=MAX_BEATS).contains(&point.beat) &&
+        point.value.is_finite() && (min..=max).contains(&point.value) &&
+        (index == 0 || points[index - 1].beat < point.beat)
+    })
+}
+
+fn evaluate_automation(points: &[RenderAutomationPoint], beat: f64, fallback: f32) -> f32 {
+    if points.is_empty() || beat < points[0].beat { return fallback; }
+    let next = points.partition_point(|point| point.beat <= beat);
+    let previous = points[next - 1];
+    if next >= points.len() { return previous.value; }
+    let following = points[next];
+    let amount = ((beat - previous.beat) / (following.beat - previous.beat)).clamp(0.0, 1.0) as f32;
+    previous.value + (following.value - previous.value) * amount
+}
+
 fn validate(request: &RenderRequest) -> Result<(), String> {
     if !request.bpm.is_finite() || !(40.0..=240.0).contains(&request.bpm) {
         return Err("BPM must be between 40 and 240.".into());
@@ -105,6 +125,10 @@ fn validate(request: &RenderRequest) -> Result<(), String> {
         if !track.volume.is_finite() || !(0.0..=1.0).contains(&track.volume) ||
             !track.pan.is_finite() || !(-1.0..=1.0).contains(&track.pan) {
             return Err("Track volume must be 0–1 and pan must be -1–1.".into());
+        }
+        if !validate_automation(&track.volume_automation, 0.0, 1.0) ||
+            !validate_automation(&track.pan_automation, -1.0, 1.0) {
+            return Err("Automation points must be sorted, unique, within 0–32 beats and within their parameter range.".into());
         }
         for note in &track.notes {
             if note.pitch > 127 || !note.start.is_finite() || !note.duration.is_finite() ||
@@ -126,7 +150,8 @@ fn build_playback_data(request: RenderRequest, sample_rate: f64) -> Result<Playb
     let mut voices = Vec::with_capacity(active_note_count);
     let mut max_end = request.duration_beats;
     for track in active {
-        let angle = (track.pan + 1.0) * std::f32::consts::FRAC_PI_4;
+        let volume_automation = Arc::new(track.volume_automation.clone());
+        let pan_automation = Arc::new(track.pan_automation.clone());
         for note in &track.notes {
             let start = note.start * seconds_per_beat;
             let end = (note.start + note.duration) * seconds_per_beat;
@@ -136,8 +161,10 @@ fn build_playback_data(request: RenderRequest, sample_rate: f64) -> Result<Playb
                 end_frame: (end * sample_rate) as usize,
                 frequency: 440.0 * 2.0_f64.powf((note.pitch as f64 - 69.0) / 12.0),
                 amplitude: (note.velocity as f32 / 127.0) * normalization * 0.24,
-                left_gain: angle.cos() * track.volume,
-                right_gain: angle.sin() * track.volume,
+                base_volume: track.volume,
+                base_pan: track.pan,
+                volume_automation: volume_automation.clone(),
+                pan_automation: pan_automation.clone(),
             });
         }
     }
@@ -185,9 +212,13 @@ where
                         };
                         let phase = std::f64::consts::TAU * voice.frequency * elapsed;
                         let tone = (phase.sin() + (phase * 2.0).sin() * 0.12) as f32;
-                        let sample = tone * attack * release * voice.amplitude;
-                        left += sample * voice.left_gain;
-                        right += sample * voice.right_gain;
+                        let beat = index as f64 / data.sample_rate * data.bpm / 60.0;
+                        let volume = evaluate_automation(&voice.volume_automation, beat, voice.base_volume);
+                        let pan = evaluate_automation(&voice.pan_automation, beat, voice.base_pan);
+                        let angle = (pan + 1.0) * std::f32::consts::FRAC_PI_4;
+                        let sample = tone * attack * release * voice.amplitude * volume;
+                        left += sample * angle.cos();
+                        right += sample * angle.sin();
                     }
                 } else if !data.loop_enabled.load(Ordering::Relaxed) {
                     data.finished.store(true, Ordering::Release);
@@ -233,11 +264,17 @@ mod tests {
     }
 
     fn track() -> RenderTrack {
-        RenderTrack { notes: vec![note()], volume: 0.8, pan: 0.0, muted: false, solo: false }
+        RenderTrack { notes: vec![note()], volume: 0.8, pan: 0.0, muted: false, solo: false, volume_automation: vec![], pan_automation: vec![] }
     }
 
     fn request(tracks: Vec<RenderTrack>) -> RenderRequest {
         RenderRequest { bpm: 120.0, duration_beats: 4.0, tracks }
+    }
+
+    #[test]
+    fn realtime_automation_interpolates_between_points() {
+        let points = vec![RenderAutomationPoint { beat: 0.0, value: 0.0 }, RenderAutomationPoint { beat: 4.0, value: 1.0 }];
+        assert!((evaluate_automation(&points, 2.0, 0.8) - 0.5).abs() < 0.0001);
     }
 
     #[test]
