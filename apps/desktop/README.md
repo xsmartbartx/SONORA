@@ -47,3 +47,6 @@ Arrangement 3.1 adds a dedicated 100-step Undo/Redo history for arrangement oper
 
 
 Arrangement 3.2 supports dragging MIDI clips horizontally to reposition them in time and vertically between instrument tracks. Cross-track drops preserve clip notes and mixer settings, snap to the active grid, reject overlaps and enforce the per-track clip limit. Empty instrument lanes are supported after moving their final clip away. A clip drag remains one Undo/Redo operation.
+
+
+Arrangement 3.3 adds beat-range section duplication. Select a start and end beat, then duplicate the complete clips in that range into the immediately following range. The operation preserves note data while assigning new clip and note IDs, and is rejected if a clip crosses a section boundary, the destination exceeds the 32-beat timeline, a destination overlaps existing clips, or a track would exceed 64 clips. **Loop selected section** applies the selected beat range to the real-time loop, including during active playback.
