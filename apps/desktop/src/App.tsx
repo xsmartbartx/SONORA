@@ -124,7 +124,8 @@ export default function App() {
  }
  function setAutomationPoints(trackId:string,parameter:AutomationParameter,points:AutomationPoint[],recordHistory=false){
   if(recordHistory)pushArrangementUndo();
-  const sorted=[...points].sort((a,b)=>a.beat-b.beat);
+  const ordered=[...points].sort((a,b)=>a.beat-b.beat);
+  const sorted=ordered.map((point,index)=>({...point,beat:Math.max(index*0.001,Math.min(ARRANGEMENT_BEATS-(ordered.length-1-index)*0.001,point.beat))}));
   setProject(p=>({...p,updatedAt:new Date().toISOString(),tracks:p.tracks.map(item=>item.id===trackId?{...item,automation:{...item.automation,[parameter]:sorted}}:item)}));
  }
  function automationCoordinates(event:ReactPointerEvent<HTMLDivElement>){
@@ -513,6 +514,8 @@ export default function App() {
     bpm:project.bpm,durationBeats:ARRANGEMENT_BEATS,
     tracks:project.tracks.filter(t=>t.kind==='instrument').map(t=>({
      volume:t.volume,pan:t.pan,muted:t.muted,solo:t.solo,
+     volumeAutomation:(t.automation?.volume??[]).map(point=>({beat:point.beat,value:point.value})),
+     panAutomation:(t.automation?.pan??[]).map(point=>({beat:point.beat,value:point.value})),
      notes:expandTrackNotes(t).map(n=>({pitch:n.pitch,start:n.start,duration:n.duration,velocity:n.velocity}))
     }))
    }});
