@@ -3,7 +3,7 @@ import { createStarterProject, downloadBlob, downloadProject, parseProjectJson }
 import { encodeMidi } from './midi';
 import { invoke } from '@tauri-apps/api/core';
 import type { SonoraProject, Track } from './types';
-import { ARRANGEMENT_BEATS, getTrackClips, expandTrackNotes, findClipStart, clipsOverlap, moveClipBetweenTracks, MAX_CLIPS_PER_TRACK } from './arrangement';
+import { ARRANGEMENT_BEATS, getTrackClips, expandTrackNotes, findClipStart, clipsOverlap, moveClipBetweenTracks, duplicateArrangementSection, MAX_CLIPS_PER_TRACK } from './arrangement';
 
 const noteName = (n:number) => ['C','C#','D','D#','E','F','F#','G','G#','A','A#','B'][n%12]+(Math.floor(n/12)-1);
 export default function App() {
@@ -22,6 +22,8 @@ export default function App() {
  const [loopStartBeat,setLoopStartBeat]=useState(0);
  const [loopEndBeat,setLoopEndBeat]=useState(ARRANGEMENT_BEATS);
  const [arrangementZoom,setArrangementZoom]=useState(1);
+ const [sectionStart,setSectionStart]=useState(0);
+ const [sectionEnd,setSectionEnd]=useState(16);
  const [metronomeEnabled,setMetronomeEnabled]=useState(false);
  const [snap,setSnap]=useState(0.25);
  const [horizontalZoom,setHorizontalZoom]=useState(1);
@@ -116,6 +118,16 @@ export default function App() {
   pushArrangementUndo();
   setProject(p=>({...p,updatedAt:new Date().toISOString(),tracks:p.tracks.map(t=>t.id===baseTrack.id?{...t,clips:clips.map(clip=>clip.id===current.id?{...clip,start:target}:clip).sort((a,b)=>a.start-b.start)}:t)}));
  }
+ function duplicateSection(){
+  const start=Math.max(0,Math.min(ARRANGEMENT_BEATS-snap,Math.round(sectionStart/snap)*snap));
+  const end=Math.max(start+snap,Math.min(ARRANGEMENT_BEATS,Math.round(sectionEnd/snap)*snap));
+  const result=duplicateArrangementSection(project.tracks,start,end);
+  if(!result){window.alert('Cannot duplicate this section. Ensure it contains complete MIDI clips, the next section fits in the timeline, and destination tracks have no overlapping clips.');return;}
+  pushArrangementUndo();
+  setProject(p=>({...p,updatedAt:new Date().toISOString(),tracks:result.tracks}));
+  setSelected(result.firstTrackId);setSelectedClipId(result.firstClipId);setSelectedNoteIds([]);
+ }
+ async function loopSelectedSection(){await updateLoopRange(sectionStart,sectionEnd);}
  function beginClipPointer(event:ReactPointerEvent<HTMLElement>,trackId:string,clipId:string){
   if(event.button!==0)return;
   const lane=event.currentTarget.parentElement;
@@ -455,6 +467,7 @@ export default function App() {
    <div className="section-heading"><div><span className="eyebrow">ARRANGEMENT</span><h2>Session overview</h2></div><span className="muted">{project.tracks.length} tracks · {count} notes</span></div>
    <section className="arrangement panel"><div className="arrangement-scroll" onPointerMove={moveClipPointer} onPointerUp={endClipPointer} onPointerCancel={endClipPointer}><div className="arrangement-canvas" style={{width:(arrangementZoom*100)+'%'}}><div className="timeline"><span>TRACK</span>{Array.from({length:8},(_,i)=><span key={i}>{String(i+1).padStart(2,'0')}</span>)}</div>{project.tracks.map(t=><div key={t.id} role="group" data-track-id={t.id} className={'track-row '+(selected===t.id?'selected':'')}><button type="button" className="track-select" onClick={()=>{setSelected(t.id);setSelectedClipId(t.clips?.[0]?.id??'');}}><span className="track-name"><i style={{background:t.color}}/>{t.name}<small>{t.kind.toUpperCase()}</small></span></button><span className="track-clips">{t.kind==='audio'?<span className="audio-clip">Imported audio · preview</span>:getTrackClips(t).map(clip=><i key={clip.id} role="button" tabIndex={0} aria-label={clip.name+' · beat '+clip.start+' · '+clip.duration+' beats. Drag horizontally to move in time or vertically to another instrument track; drag right edge to resize.'} className={'arrangement-clip '+(clip.id===selectedClipId&&selected===t.id?'clip-selected':'')} title={clip.name+' · beat '+clip.start+' · '+clip.duration+' beats'} style={{left:(clip.start/32*100)+'%',width:(clip.duration/32*100)+'%',background:t.color,opacity:.82}} onClick={event=>event.stopPropagation()} onPointerDown={event=>beginClipPointer(event,t.id,clip.id)} onKeyDown={event=>{if(event.key==='Enter'||event.key===' '){event.preventDefault();event.stopPropagation();setSelected(t.id);setSelectedClipId(clip.id);}}}/>)}</span></div>)}</div></div><div className="arrangement-foot">Clips contain independent MIDI notes. Drag horizontally to move in time or vertically to another instrument track; drag the right edge to resize. Clips snap to the selected grid and cannot overlap within a track. Up to 64 clips fit on the 32-beat timeline.</div></section>
    <section className="clip-toolbar panel">{track?.kind==='instrument'?<select className="clip-select" aria-label="Selected arrangement clip" value={selectedClipId} onChange={e=>setSelectedClipId(e.target.value)}>{getTrackClips(track).map(clip=><option key={clip.id} value={clip.id}>{clip.name} · beat {clip.start}</option>)}</select>:<span className="clip-selection">Select an instrument track</span>}<button className="button ghost" disabled={track?.kind!=='instrument'||getTrackClips(track).length>=MAX_CLIPS_PER_TRACK} onClick={addClip}>＋ Add clip</button><button className="button ghost" disabled={track?.kind!=='instrument'||getTrackClips(track).length>=MAX_CLIPS_PER_TRACK} onClick={duplicateClip}>Duplicate clip</button><button className="button ghost" disabled={track?.kind!=='instrument'||getTrackClips(track).length<=1} onClick={moveClip}>Move clip to first free slot</button><button className="button ghost" disabled={track?.kind!=='instrument'||getTrackClips(track).length<=1} onClick={removeClip}>Remove clip</button><button className="button ghost" disabled={!canUndoArrangement} onClick={undoArrangement} title="Undo arrangement change">Undo arrangement</button><button className="button ghost" disabled={!canRedoArrangement} onClick={redoArrangement} title="Redo arrangement change">Redo arrangement</button><label className="arrangement-zoom">TIMELINE <input aria-label="Arrangement horizontal zoom" type="range" min="1" max="3" step="0.25" value={arrangementZoom} onChange={e=>setArrangementZoom(Number(e.target.value))}/><b>{arrangementZoom.toFixed(2)}×</b></label><div className="loop-range"><label>LOOP START <input aria-label="Loop start beat" type="number" min="0" max={ARRANGEMENT_BEATS-snap} step={snap} value={loopStartBeat} onChange={e=>void updateLoopRange(Number(e.target.value),loopEndBeat)}/></label><label>LOOP END <input aria-label="Loop end beat" type="number" min={snap} max={ARRANGEMENT_BEATS} step={snap} value={loopEndBeat} onChange={e=>void updateLoopRange(loopStartBeat,Number(e.target.value))}/></label></div></section>
+   <section className="section-toolbar panel"><div className="section-range"><label>SECTION START <input aria-label="Section start beat" type="number" min="0" max={ARRANGEMENT_BEATS-snap} step={snap} value={sectionStart} onChange={e=>setSectionStart(Math.max(0,Math.min(ARRANGEMENT_BEATS-snap,Number(e.target.value)||0)))}/></label><label>SECTION END <input aria-label="Section end beat" type="number" min={snap} max={ARRANGEMENT_BEATS} step={snap} value={sectionEnd} onChange={e=>setSectionEnd(Math.max(sectionStart+snap,Math.min(ARRANGEMENT_BEATS,Number(e.target.value)||sectionStart+snap)))}/></label><span className="muted">{Math.max(0,sectionEnd-sectionStart).toFixed(2)} beats selected</span></div><button className="button ghost" disabled={sectionEnd<=sectionStart||sectionEnd+(sectionEnd-sectionStart)>ARRANGEMENT_BEATS} onClick={duplicateSection}>Duplicate section →</button><button className="button ghost" disabled={sectionEnd<=sectionStart} onClick={()=>void loopSelectedSection()}>Loop selected section</button></section>
    <div className="section-heading mixer-heading"><div><span className="eyebrow">CHANNEL STRIP</span><h2>Track mixer</h2></div><span className="muted">Volume · pan · mute · solo</span></div>
    <section className="mixer panel">{project.tracks.map(t=><div className="mixer-row" key={t.id}>
     <div className="mixer-track"><i style={{background:t.color}}/><strong>{t.name}</strong><small>{t.kind.toUpperCase()}</small></div>
