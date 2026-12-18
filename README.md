@@ -38,3 +38,8 @@ Instrument tracks now support non-destructive 16-beat MIDI clip instances across
 
 
 Arrangement 3.0 adds horizontal timeline zoom (1×–3×) with horizontal scrolling, plus an editable playback loop region. Set loop start and end in beats; the active real-time loop updates while playback is running. The loop region is constrained to the 32-beat arrangement and follows the selected snap grid.
+
+
+## Arrangement 3.1
+
+Arrangement clip operations now have a separate 100-step Undo/Redo history. Add, duplicate, remove, move, and drag-resize actions can be reverted independently of Piano Roll note edits; a drag gesture is stored as one history entry.
