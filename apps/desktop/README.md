@@ -41,3 +41,6 @@ The current prototype is not a complete DAW. It does not host VST/AU plugins, re
 
 
 Arrangement 3.0 adds horizontal timeline zoom (1×–3×) with horizontal scrolling, plus an editable playback loop region. Set loop start and end in beats; the active real-time loop updates while playback is running. The loop region is constrained to the 32-beat arrangement and follows the selected snap grid.
+
+
+Arrangement 3.1 adds a dedicated 100-step Undo/Redo history for arrangement operations: adding, duplicating, removing, moving, and resizing clips. Dragging a clip is recorded as one operation when the pointer is released. This history is separate from Piano Roll note-edit history.
