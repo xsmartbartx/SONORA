@@ -62,3 +62,7 @@ Move a selected beat section to a chosen destination start. All complete MIDI cl
 ## Arrangement 3.5
 
 Proportionally stretch or compress a selected beat section by setting its new end beat. Complete clips scale in position and duration; MIDI notes scale in start and duration while preserving IDs, pitch, and velocity. All values quantize to the active snap grid. Invalid boundary clips, clips over 16 beats, notes outside transformed clips, timeline overflow, and clip collisions reject the operation. One transformation is one arrangement Undo/Redo step.
+
+## Arrangement 3.6
+
+Editable track automation lanes now support Volume (0–1) and Pan (-1–1). Add points by clicking the lane, drag points to edit the curve, or use numeric point controls for precise beat/value entry. Points are stored in .sonora.json, validated on project open, and linearly interpolated in both offline WAV rendering and CPAL real-time playback. Before the first point, the track's mixer setting is used; after the final point, its value is held.
