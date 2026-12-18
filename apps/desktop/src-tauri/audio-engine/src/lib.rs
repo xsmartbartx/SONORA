@@ -184,6 +184,18 @@ mod tests {
         assert!(render_wav(RenderRequest { bpm: 0.0, duration_beats: 1.0, tracks: vec![] }).is_err());
     }
     #[test]
+    fn volume_automation_changes_rendered_signal_over_time() {
+        let mut automated = track();
+        automated.volume_automation = vec![
+            RenderAutomationPoint { beat: 0.0, value: 0.0 },
+            RenderAutomationPoint { beat: 1.0, value: 1.0 },
+        ];
+        let data = samples(render_wav(request(vec![automated])).unwrap());
+        assert!(data.chunks_exact(2).take(100).all(|frame| frame[0] == 0 && frame[1] == 0));
+        assert!(data.chunks_exact(2).skip(12_000).any(|frame| frame[0] != 0 || frame[1] != 0));
+    }
+
+    #[test]
     fn muted_track_renders_silence() {
         let mut muted = track(); muted.muted = true;
         assert!(samples(render_wav(request(vec![muted])).unwrap()).iter().all(|sample| *sample == 0));
