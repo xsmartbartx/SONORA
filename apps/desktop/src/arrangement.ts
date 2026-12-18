@@ -133,3 +133,66 @@ export function moveArrangementSection(tracks: Track[], start: number, end: numb
   });
   return { tracks: updatedTracks, firstTrackId, firstClipId };
 }
+
+
+/**
+ * Time-stretch or compress all complete MIDI clips in a beat section.
+ * Clip positions, clip lengths, note starts, and note lengths scale proportionally.
+ * IDs and musical attributes (pitch/velocity) are preserved.
+ */
+export function stretchArrangementSection(tracks: Track[], start: number, end: number, newEnd: number, snap = 0.25): { tracks: Track[]; firstTrackId: string; firstClipId: string } | null {
+  if (![start, end, newEnd, snap].every(Number.isFinite) || start < 0 || end <= start || end > ARRANGEMENT_BEATS || newEnd <= start || newEnd > ARRANGEMENT_BEATS || snap <= 0 || snap > 1) return null;
+  const sourceLength = end - start;
+  const targetLength = newEnd - start;
+  const scale = targetLength / sourceLength;
+  const quantize = (value: number) => Math.round(value / snap) * snap;
+  const plans: { trackId: string; clips: MidiClip[] }[] = [];
+  let firstTrackId = '';
+  let firstClipId = '';
+
+  for (const track of tracks) {
+    if (track.kind !== 'instrument') continue;
+    const clips = getTrackClips(track);
+    const selected = clips.filter((clip) => clip.start < end - 1e-8 && clip.start + clip.duration > start + 1e-8);
+    if (selected.length === 0) continue;
+    if (selected.some((clip) => clip.start < start - 1e-8 || clip.start + clip.duration > end + 1e-8)) return null;
+
+    const selectedIds = new Set(selected.map((clip) => clip.id));
+    const stationary = clips.filter((clip) => !selectedIds.has(clip.id));
+    const transformed: MidiClip[] = [];
+
+    for (const clip of selected) {
+      const nextStart = quantize(start + (clip.start - start) * scale);
+      const nextDuration = quantize(clip.duration * scale);
+      if (nextDuration < snap - 1e-8 || nextDuration > 16 + 1e-8 || nextStart < start - 1e-8 || nextStart + nextDuration > newEnd + 1e-8) return null;
+
+      const sourceNotes = clip.notes ?? track.notes;
+      const notes = [];
+      for (const note of sourceNotes) {
+        if (note.start < -1e-8 || note.duration <= 0 || note.start + note.duration > clip.duration + 1e-8) return null;
+        const noteStart = quantize(note.start * scale);
+        const noteEnd = quantize((note.start + note.duration) * scale);
+        const noteDuration = noteEnd - noteStart;
+        if (noteStart < -1e-8 || noteDuration < snap - 1e-8 || noteStart + noteDuration > nextDuration + 1e-8) return null;
+        notes.push({ ...note, start: noteStart, duration: noteDuration });
+      }
+      transformed.push({ ...clip, start: nextStart, duration: nextDuration, notes });
+    }
+
+    if (transformed.some((clip) => stationary.some((other) => clipsOverlap(clip, other)))) return null;
+    if (transformed.some((clip, index) => transformed.some((other, otherIndex) => index !== otherIndex && clipsOverlap(clip, other)))) return null;
+
+    if (!firstClipId) {
+      firstTrackId = track.id;
+      firstClipId = transformed[0].id;
+    }
+    plans.push({ trackId: track.id, clips: [...stationary, ...transformed].sort((a, b) => a.start - b.start) });
+  }
+
+  if (plans.length === 0) return null;
+  const updatedTracks = tracks.map((track) => {
+    const plan = plans.find((item) => item.trackId === track.id);
+    return plan ? { ...track, clips: plan.clips } : track;
+  });
+  return { tracks: updatedTracks, firstTrackId, firstClipId };
+}
