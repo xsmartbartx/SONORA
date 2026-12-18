@@ -1,4 +1,4 @@
-import type { SonoraProject, Track, MidiNote } from './types';
+import type { SonoraProject, Track, MidiNote, AutomationPoint } from './types';
 
 export function createStarterProject(): SonoraProject {
   const now = new Date().toISOString();
@@ -68,6 +68,20 @@ function clipsOverlapForValidation(a: Record<string, unknown>, b: Record<string,
   const startA = a.start as number, durationA = a.duration as number, startB = b.start as number, durationB = b.duration as number;
   return startA < startB + durationB - 1e-8 && startA + durationA > startB + 1e-8;
 }
+function isValidAutomationPoints(value: unknown, min: number, max: number): value is AutomationPoint[] {
+  return Array.isArray(value) && value.length <= 256 && value.every((point, index) =>
+    isRecord(point) && typeof point.id === 'string' && point.id.length > 0 &&
+    typeof point.beat === 'number' && Number.isFinite(point.beat) && point.beat >= 0 && point.beat <= 32 &&
+    typeof point.value === 'number' && Number.isFinite(point.value) && point.value >= min && point.value <= max &&
+    (index === 0 || (value[index - 1] as Record<string, unknown>).beat < point.beat)
+  );
+}
+function isValidAutomation(value: unknown): boolean {
+  if (value === undefined) return true;
+  if (!isRecord(value)) return false;
+  return (value.volume === undefined || isValidAutomationPoints(value.volume, 0, 1)) &&
+    (value.pan === undefined || isValidAutomationPoints(value.pan, -1, 1));
+}
 function isValidTrack(value: unknown): value is Track {
   if (!isRecord(value)) return false;
   return typeof value.id === 'string' && typeof value.name === 'string' &&
@@ -78,7 +92,8 @@ function isValidTrack(value: unknown): value is Track {
     (value.solo === undefined || typeof value.solo === 'boolean') &&
     Array.isArray(value.notes) && value.notes.every(isValidNote) &&
     (value.clips === undefined || (Array.isArray(value.clips) && value.clips.every(isValidClip) && value.clips.length <= 64 && value.clips.every((clip, index, all) => all.every((other, otherIndex) => index === otherIndex || !clipsOverlapForValidation(clip as Record<string, unknown>, other as Record<string, unknown>))))) &&
-    (value.audioUrl === undefined || typeof value.audioUrl === 'string');
+    (value.audioUrl === undefined || typeof value.audioUrl === 'string') &&
+    isValidAutomation(value.automation);
 }
 
 export function downloadProject(project: SonoraProject) {
