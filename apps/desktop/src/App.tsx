@@ -3,7 +3,7 @@ import { createStarterProject, downloadBlob, downloadProject, parseProjectJson }
 import { encodeMidi } from './midi';
 import { invoke } from '@tauri-apps/api/core';
 import type { SonoraProject, Track } from './types';
-import { ARRANGEMENT_BEATS, getTrackClips, expandTrackNotes, findClipStart, clipsOverlap, MAX_CLIPS_PER_TRACK } from './arrangement';
+import { ARRANGEMENT_BEATS, getTrackClips, expandTrackNotes, findClipStart, clipsOverlap, moveClipBetweenTracks, MAX_CLIPS_PER_TRACK } from './arrangement';
 
 const noteName = (n:number) => ['C','C#','D','D#','E','F','F#','G','G#','A','A#','B'][n%12]+(Math.floor(n/12)-1);
 export default function App() {
@@ -49,7 +49,7 @@ export default function App() {
  const projectFile=useRef<HTMLInputElement>(null);
  const baseTrack=project.tracks.find(t=>t.id===selected)??project.tracks.find(t=>t.kind==='instrument')??project.tracks[0];
  const activeClip=baseTrack?.kind==='instrument'?(getTrackClips(baseTrack).find(clip=>clip.id===selectedClipId)??getTrackClips(baseTrack)[0]):undefined;
- const track=baseTrack&&activeClip?{...baseTrack,notes:activeClip.notes??baseTrack.notes}:baseTrack;
+ const track=baseTrack?.kind==='instrument'?(activeClip?{...baseTrack,notes:activeClip.notes??baseTrack.notes}:{...baseTrack,notes:[]}):baseTrack;
  const count=useMemo(()=>project.tracks.reduce((n,t)=>n+(t.kind==='instrument'?expandTrackNotes(t).length:t.notes.length),0),[project]);
  const visiblePitches=useMemo(()=>Array.from({length:25},(_,i)=>pitchTop-i),[pitchTop]);
  const pianoRowHeight=27*verticalZoom;
@@ -121,29 +121,53 @@ export default function App() {
   const lane=event.currentTarget.parentElement;
   const bounds=lane?.getBoundingClientRect();
   const clipBounds=event.currentTarget.getBoundingClientRect();
-  const source=project.tracks.find(item=>item.id===trackId)?.clips?.find(item=>item.id===clipId);
+  const sourceTrack=project.tracks.find(item=>item.id===trackId);
+  const source=sourceTrack?getTrackClips(sourceTrack).find(item=>item.id===clipId):undefined;
   if(!bounds||!source)return;
   event.preventDefault();event.stopPropagation();
   event.currentTarget.setPointerCapture(event.pointerId);
   setSelected(trackId);setSelectedClipId(clipId);setSelectedNoteIds([]);
-  arrangementDragRef.current={trackId,clipId,mode:event.clientX>=clipBounds.right-10?'resize':'move',startX:event.clientX,laneWidth:bounds.width,start:source.start,duration:source.duration,beforeTracks:cloneTracks(project.tracks),beforeSelected:selected,beforeClipId:selectedClipId};
+  arrangementDragRef.current={trackId,clipId,mode:event.clientX>=clipBounds.right-10?'resize':'move',startX:event.clientX,laneWidth:bounds.width,start:source.start,duration:source.duration,grabOffsetBeats:Math.max(0,Math.min(source.duration,(event.clientX-clipBounds.left)/bounds.width*ARRANGEMENT_BEATS)),targetTrackId:trackId,beforeTracks:cloneTracks(project.tracks),beforeSelected:selected,beforeClipId:selectedClipId};
  }
  function moveClipPointer(event:ReactPointerEvent<HTMLElement>){
   const drag=arrangementDragRef.current;if(!drag)return;
-  const delta=Math.round(((event.clientX-drag.startX)/drag.laneWidth*ARRANGEMENT_BEATS)/snap)*snap;
-  const nextStart=drag.mode==='move'?Math.max(0,Math.min(ARRANGEMENT_BEATS-drag.duration,Math.round((drag.start+delta)/snap)*snap)):drag.start;
-  const nextDuration=drag.mode==='resize'?Math.max(snap,Math.min(16,ARRANGEMENT_BEATS-drag.start,Math.round((drag.duration+delta)/snap)*snap)):drag.duration;
-  const candidate={start:nextStart,duration:nextDuration};
-  const source=project.tracks.find(item=>item.id===drag.trackId);
-  if(!source)return;
-  const others=getTrackClips(source).filter(clip=>clip.id!==drag.clipId);
+  if(drag.mode==='resize'){
+   const delta=Math.round(((event.clientX-drag.startX)/drag.laneWidth*ARRANGEMENT_BEATS)/snap)*snap;
+   const nextDuration=Math.max(snap,Math.min(16,ARRANGEMENT_BEATS-drag.start,Math.round((drag.duration+delta)/snap)*snap));
+   const candidate={start:drag.start,duration:nextDuration};
+   const owner=project.tracks.find(item=>getTrackClips(item).some(clip=>clip.id===drag.clipId));
+   if(!owner||owner.kind!=='instrument')return;
+   const others=getTrackClips(owner).filter(clip=>clip.id!==drag.clipId);
+   if(others.some(other=>clipsOverlap(candidate,other)))return;
+   setProject(p=>({...p,updatedAt:new Date().toISOString(),tracks:p.tracks.map(t=>t.id!==owner.id?t:{...t,clips:getTrackClips(t).map(clip=>clip.id===drag.clipId?{...clip,...candidate}:clip).sort((x,y)=>x.start-y.start)})}));
+   return;
+  }
+  const hit=document.elementFromPoint(event.clientX,event.clientY) as HTMLElement|null;
+  const row=hit?.closest<HTMLElement>('[data-track-id]');
+  const targetId=row?.dataset.trackId;
+  const targetLane=row?.querySelector<HTMLElement>('.track-clips');
+  const laneBounds=targetLane?.getBoundingClientRect();
+  const target=project.tracks.find(item=>item.id===targetId);
+  if(!target||target.kind!=='instrument'||!laneBounds||laneBounds.width<=0)return;
+  const rawStart=((event.clientX-laneBounds.left)/laneBounds.width*ARRANGEMENT_BEATS)-drag.grabOffsetBeats;
+  const nextStart=Math.max(0,Math.min(ARRANGEMENT_BEATS-drag.duration,Math.round(rawStart/snap)*snap));
+  const owner=project.tracks.find(item=>getTrackClips(item).some(clip=>clip.id===drag.clipId));
+  const clip=owner&&getTrackClips(owner).find(item=>item.id===drag.clipId);
+  if(!owner||owner.kind!=='instrument'||!clip)return;
+  const candidate={start:nextStart,duration:clip.duration};
+  const others=getTrackClips(target).filter(item=>item.id!==drag.clipId);
+  if(target.id!==owner.id&&others.length>=MAX_CLIPS_PER_TRACK)return;
   if(others.some(other=>clipsOverlap(candidate,other)))return;
-  setProject(p=>({...p,updatedAt:new Date().toISOString(),tracks:p.tracks.map(t=>t.id!==drag.trackId?t:{...t,clips:getTrackClips(t).map(clip=>clip.id===drag.clipId?{...clip,...candidate}:clip).sort((a,b)=>a.start-b.start)})}));
+  const nextTracks=moveClipBetweenTracks(project.tracks,drag.clipId,target.id,nextStart);
+  if(!nextTracks)return;
+  drag.targetTrackId=target.id;
+  setProject(p=>({...p,updatedAt:new Date().toISOString(),tracks:nextTracks}));
  }
  function endClipPointer(){
   const drag=arrangementDragRef.current;if(!drag)return;
   const changed=JSON.stringify(drag.beforeTracks)!==JSON.stringify(project.tracks);
   if(changed){arrangementUndoStack.current.push({tracks:drag.beforeTracks,selected:drag.beforeSelected,selectedClipId:drag.beforeClipId});if(arrangementUndoStack.current.length>100)arrangementUndoStack.current.shift();arrangementRedoStack.current=[];refreshArrangementHistory();}
+  if(changed){setSelected(drag.targetTrackId);setSelectedClipId(drag.clipId);setSelectedNoteIds([]);}
   arrangementDragRef.current=null;
  }
  function refreshHistoryState(){setCanUndo(undoStack.current.length>0);setCanRedo(redoStack.current.length>0);}
@@ -428,7 +452,7 @@ export default function App() {
    {realtimePlaying&&<div className="transport-progress panel"><label htmlFor="sonora-playhead">POSITION <b>{playhead.toFixed(1)} / {ARRANGEMENT_BEATS} beats</b></label><input id="sonora-playhead" aria-label="Playback position in beats" type="range" min="0" max={ARRANGEMENT_BEATS} step="0.1" value={playhead} onChange={e=>void seekRealtime(Number(e.target.value))}/><span className="loop-readout">LOOP {loopStartBeat.toFixed(2)}–{loopEndBeat.toFixed(2)} beats</span></div>}
    {audioUrl&&<audio ref={audio} src={audioUrl} controls className="audio-player" onPlay={()=>setPlaying(true)} onEnded={()=>setPlaying(false)} onPause={()=>setPlaying(false)}/>}
    <div className="section-heading"><div><span className="eyebrow">ARRANGEMENT</span><h2>Session overview</h2></div><span className="muted">{project.tracks.length} tracks · {count} notes</span></div>
-   <section className="arrangement panel"><div className="arrangement-scroll"><div className="arrangement-canvas" style={{width:(arrangementZoom*100)+'%'}}><div className="timeline"><span>TRACK</span>{Array.from({length:8},(_,i)=><span key={i}>{String(i+1).padStart(2,'0')}</span>)}</div>{project.tracks.map(t=><div key={t.id} role="group" className={'track-row '+(selected===t.id?'selected':'')}><button type="button" className="track-select" onClick={()=>{setSelected(t.id);setSelectedClipId(t.clips?.[0]?.id??'');}}><span className="track-name"><i style={{background:t.color}}/>{t.name}<small>{t.kind.toUpperCase()}</small></span></button><span className="track-clips">{t.kind==='audio'?<span className="audio-clip">Imported audio · preview</span>:getTrackClips(t).map(clip=><i key={clip.id} role="button" tabIndex={0} aria-label={clip.name+' · beat '+clip.start+' · '+clip.duration+' beats. Drag to move; drag right edge to resize.'} className={'arrangement-clip '+(clip.id===selectedClipId&&selected===t.id?'clip-selected':'')} title={clip.name+' · beat '+clip.start+' · '+clip.duration+' beats'} style={{left:(clip.start/32*100)+'%',width:(clip.duration/32*100)+'%',background:t.color,opacity:.82}} onClick={event=>event.stopPropagation()} onPointerDown={event=>beginClipPointer(event,t.id,clip.id)} onPointerMove={moveClipPointer} onPointerUp={endClipPointer} onPointerCancel={endClipPointer} onKeyDown={event=>{if(event.key==='Enter'||event.key===' '){event.preventDefault();event.stopPropagation();setSelected(t.id);setSelectedClipId(clip.id);}}}/>)}</span></div>)}</div></div><div className="arrangement-foot">Clips contain independent MIDI notes. Drag the body to move; drag the right edge to resize. Clips snap to the selected grid and cannot overlap. Up to 64 clips fit on the 32-beat timeline.</div></section>
+   <section className="arrangement panel"><div className="arrangement-scroll"><div className="arrangement-canvas" style={{width:(arrangementZoom*100)+'%'}}><div className="timeline"><span>TRACK</span>{Array.from({length:8},(_,i)=><span key={i}>{String(i+1).padStart(2,'0')}</span>)}</div>{project.tracks.map(t=><div key={t.id} role="group" data-track-id={t.id} className={'track-row '+(selected===t.id?'selected':'')}><button type="button" className="track-select" onClick={()=>{setSelected(t.id);setSelectedClipId(t.clips?.[0]?.id??'');}}><span className="track-name"><i style={{background:t.color}}/>{t.name}<small>{t.kind.toUpperCase()}</small></span></button><span className="track-clips">{t.kind==='audio'?<span className="audio-clip">Imported audio · preview</span>:getTrackClips(t).map(clip=><i key={clip.id} role="button" tabIndex={0} aria-label={clip.name+' · beat '+clip.start+' · '+clip.duration+' beats. Drag to move; drag right edge to resize.'} className={'arrangement-clip '+(clip.id===selectedClipId&&selected===t.id?'clip-selected':'')} title={clip.name+' · beat '+clip.start+' · '+clip.duration+' beats'} style={{left:(clip.start/32*100)+'%',width:(clip.duration/32*100)+'%',background:t.color,opacity:.82}} onClick={event=>event.stopPropagation()} onPointerDown={event=>beginClipPointer(event,t.id,clip.id)} onPointerMove={moveClipPointer} onPointerUp={endClipPointer} onPointerCancel={endClipPointer} onKeyDown={event=>{if(event.key==='Enter'||event.key===' '){event.preventDefault();event.stopPropagation();setSelected(t.id);setSelectedClipId(clip.id);}}}/>)}</span></div>)}</div></div><div className="arrangement-foot">Clips contain independent MIDI notes. Drag the body to move; drag the right edge to resize. Clips snap to the selected grid and cannot overlap. Up to 64 clips fit on the 32-beat timeline.</div></section>
    <section className="clip-toolbar panel">{track?.kind==='instrument'?<select className="clip-select" aria-label="Selected arrangement clip" value={selectedClipId} onChange={e=>setSelectedClipId(e.target.value)}>{getTrackClips(track).map(clip=><option key={clip.id} value={clip.id}>{clip.name} · beat {clip.start}</option>)}</select>:<span className="clip-selection">Select an instrument track</span>}<button className="button ghost" disabled={track?.kind!=='instrument'||getTrackClips(track).length>=MAX_CLIPS_PER_TRACK} onClick={addClip}>＋ Add clip</button><button className="button ghost" disabled={track?.kind!=='instrument'||getTrackClips(track).length>=MAX_CLIPS_PER_TRACK} onClick={duplicateClip}>Duplicate clip</button><button className="button ghost" disabled={track?.kind!=='instrument'||getTrackClips(track).length<=1} onClick={moveClip}>Move clip to first free slot</button><button className="button ghost" disabled={track?.kind!=='instrument'||getTrackClips(track).length<=1} onClick={removeClip}>Remove clip</button><button className="button ghost" disabled={!canUndoArrangement} onClick={undoArrangement} title="Undo arrangement change">Undo arrangement</button><button className="button ghost" disabled={!canRedoArrangement} onClick={redoArrangement} title="Redo arrangement change">Redo arrangement</button><label className="arrangement-zoom">TIMELINE <input aria-label="Arrangement horizontal zoom" type="range" min="1" max="3" step="0.25" value={arrangementZoom} onChange={e=>setArrangementZoom(Number(e.target.value))}/><b>{arrangementZoom.toFixed(2)}×</b></label><div className="loop-range"><label>LOOP START <input aria-label="Loop start beat" type="number" min="0" max={ARRANGEMENT_BEATS-snap} step={snap} value={loopStartBeat} onChange={e=>void updateLoopRange(Number(e.target.value),loopEndBeat)}/></label><label>LOOP END <input aria-label="Loop end beat" type="number" min={snap} max={ARRANGEMENT_BEATS} step={snap} value={loopEndBeat} onChange={e=>void updateLoopRange(loopStartBeat,Number(e.target.value))}/></label></div></section>
    <div className="section-heading mixer-heading"><div><span className="eyebrow">CHANNEL STRIP</span><h2>Track mixer</h2></div><span className="muted">Volume · pan · mute · solo</span></div>
    <section className="mixer panel">{project.tracks.map(t=><div className="mixer-row" key={t.id}>
