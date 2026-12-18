@@ -43,3 +43,8 @@ Arrangement 3.0 adds horizontal timeline zoom (1×–3×) with horizontal scroll
 ## Arrangement 3.1
 
 Arrangement clip operations now have a separate 100-step Undo/Redo history. Add, duplicate, remove, move, and drag-resize actions can be reverted independently of Piano Roll note edits; a drag gesture is stored as one history entry.
+
+
+## Arrangement 3.2
+
+MIDI clips can now be dragged between instrument tracks as well as repositioned along the timeline. Transfers preserve clip note data, respect snap quantization, reject overlaps and enforce the per-track clip limit. Empty instrument tracks remain valid after their last clip is moved. The complete drag is recorded as one arrangement history operation.
