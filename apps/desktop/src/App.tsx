@@ -32,9 +32,13 @@ export default function App() {
  const [selectedNoteIds,setSelectedNoteIds]=useState<string[]>([]);
  const [canUndo,setCanUndo]=useState(false);
  const [canRedo,setCanRedo]=useState(false);
+ const [canUndoArrangement,setCanUndoArrangement]=useState(false);
+ const [canRedoArrangement,setCanRedoArrangement]=useState(false);
+ const arrangementUndoStack=useRef<{tracks:Track[];selected:string;selectedClipId:string}[]>([]);
+ const arrangementRedoStack=useRef<{tracks:Track[];selected:string;selectedClipId:string}[]>([]);
  const undoStack=useRef<{trackId:string;clipId?:string;notes:Track['notes']}[]>([]);
  const redoStack=useRef<{trackId:string;clipId?:string;notes:Track['notes']}[]>([]);
- const arrangementDragRef=useRef<{trackId:string;clipId:string;mode:'move'|'resize';startX:number;laneWidth:number;start:number;duration:number}|null>(null);
+ const arrangementDragRef=useRef<{trackId:string;clipId:string;mode:'move'|'resize';startX:number;laneWidth:number;start:number;duration:number;beforeTracks:Track[];beforeSelected:string;beforeClipId:string}|null>(null);
  const [marquee,setMarquee]=useState<{startBeat:number;endBeat:number;startPitch:number;endPitch:number}|null>(null);
  const marqueeRef=useRef<{startBeat:number;endBeat:number;startPitch:number;endPitch:number}|null>(null);
  const suppressCellClick=useRef(false);
@@ -60,13 +64,28 @@ export default function App() {
   },100);
   return ()=>window.clearInterval(timer);
  },[realtimePlaying]);
+ function cloneTracks(tracks:Track[]):Track[]{return tracks.map(item=>({...item,notes:item.notes.map(note=>({...note})),clips:item.clips?.map(clip=>({...clip,notes:clip.notes?.map(note=>({...note}))}))}));}
+ function refreshArrangementHistory(){setCanUndoArrangement(arrangementUndoStack.current.length>0);setCanRedoArrangement(arrangementRedoStack.current.length>0);}
+ function pushArrangementUndo(){arrangementUndoStack.current.push({tracks:cloneTracks(project.tracks),selected,selectedClipId});if(arrangementUndoStack.current.length>100)arrangementUndoStack.current.shift();arrangementRedoStack.current=[];refreshArrangementHistory();}
+ function applyArrangementHistory(direction:'undo'|'redo'){
+  const source=direction==='undo'?arrangementUndoStack.current:arrangementRedoStack.current;
+  const destination=direction==='undo'?arrangementRedoStack.current:arrangementUndoStack.current;
+  const entry=source.pop();if(!entry)return;
+  destination.push({tracks:cloneTracks(project.tracks),selected,selectedClipId});
+  setProject(p=>({...p,updatedAt:new Date().toISOString(),tracks:cloneTracks(entry.tracks)}));
+  setSelected(entry.selected);setSelectedClipId(entry.selectedClipId);setSelectedNoteIds([]);refreshArrangementHistory();
+ }
+ function undoArrangement(){applyArrangementHistory('undo');}
+ function redoArrangement(){applyArrangementHistory('redo');}
  function addClip(){
+
   if(!baseTrack||baseTrack.kind!=='instrument')return;
   const clips=getTrackClips(baseTrack);
   if(clips.length>=MAX_CLIPS_PER_TRACK)return;
   const start=findClipStart(clips,16,snap);
   if(start===null){window.alert('No free 16-beat space remains on this track. Shorten or move an existing clip first.');return;}
   const clip={id:crypto.randomUUID(),name:`Clip ${clips.length+1}`,start,duration:16,notes:[]};
+  pushArrangementUndo();
   setProject(p=>({...p,updatedAt:new Date().toISOString(),tracks:p.tracks.map(t=>t.id===baseTrack.id?{...t,clips:[...clips,clip].sort((a,b)=>a.start-b.start)}:t)}));
   setSelectedClipId(clip.id);setSelectedNoteIds([]);
  }
@@ -77,6 +96,7 @@ export default function App() {
   const start=findClipStart(clips,source.duration,snap);
   if(start===null){window.alert('No free space is available for this clip. Shorten another clip first.');return;}
   const clip={...source,id:crypto.randomUUID(),name:source.name+' copy',start,notes:(source.notes??baseTrack.notes).map(note=>({...note,id:crypto.randomUUID()}))};
+  pushArrangementUndo();
   setProject(p=>({...p,updatedAt:new Date().toISOString(),tracks:p.tracks.map(t=>t.id===baseTrack.id?{...t,clips:[...clips,clip].sort((a,b)=>a.start-b.start)}:t)}));
   setSelectedClipId(clip.id);setSelectedNoteIds([]);
  }
@@ -84,6 +104,7 @@ export default function App() {
   if(!baseTrack||baseTrack.kind!=='instrument')return;
   const clips=getTrackClips(baseTrack);if(clips.length<=1)return;
   const next=clips.filter(clip=>clip.id!==selectedClipId);
+  pushArrangementUndo();
   setProject(p=>({...p,updatedAt:new Date().toISOString(),tracks:p.tracks.map(t=>t.id===baseTrack.id?{...t,clips:next}:t)}));
   setSelectedClipId(next[0]?.id??'');setSelectedNoteIds([]);
  }
@@ -91,7 +112,8 @@ export default function App() {
   if(!baseTrack||baseTrack.kind!=='instrument')return;
   const clips=getTrackClips(baseTrack);const current=clips.find(clip=>clip.id===selectedClipId);if(!current)return;
   const target=findClipStart(clips,current.duration,snap,current.id);
-  if(target===null)return;
+  if(target===null||target===current.start)return;
+  pushArrangementUndo();
   setProject(p=>({...p,updatedAt:new Date().toISOString(),tracks:p.tracks.map(t=>t.id===baseTrack.id?{...t,clips:clips.map(clip=>clip.id===current.id?{...clip,start:target}:clip).sort((a,b)=>a.start-b.start)}:t)}));
  }
  function beginClipPointer(event:ReactPointerEvent<HTMLElement>,trackId:string,clipId:string){
@@ -104,7 +126,7 @@ export default function App() {
   event.preventDefault();event.stopPropagation();
   event.currentTarget.setPointerCapture(event.pointerId);
   setSelected(trackId);setSelectedClipId(clipId);setSelectedNoteIds([]);
-  arrangementDragRef.current={trackId,clipId,mode:event.clientX>=clipBounds.right-10?'resize':'move',startX:event.clientX,laneWidth:bounds.width,start:source.start,duration:source.duration};
+  arrangementDragRef.current={trackId,clipId,mode:event.clientX>=clipBounds.right-10?'resize':'move',startX:event.clientX,laneWidth:bounds.width,start:source.start,duration:source.duration,beforeTracks:cloneTracks(project.tracks),beforeSelected:selected,beforeClipId:selectedClipId};
  }
  function moveClipPointer(event:ReactPointerEvent<HTMLElement>){
   const drag=arrangementDragRef.current;if(!drag)return;
@@ -118,7 +140,12 @@ export default function App() {
   if(others.some(other=>clipsOverlap(candidate,other)))return;
   setProject(p=>({...p,updatedAt:new Date().toISOString(),tracks:p.tracks.map(t=>t.id!==drag.trackId?t:{...t,clips:getTrackClips(t).map(clip=>clip.id===drag.clipId?{...clip,...candidate}:clip).sort((a,b)=>a.start-b.start)})}));
  }
- function endClipPointer(){arrangementDragRef.current=null;}
+ function endClipPointer(){
+  const drag=arrangementDragRef.current;if(!drag)return;
+  const changed=JSON.stringify(drag.beforeTracks)!==JSON.stringify(project.tracks);
+  if(changed){arrangementUndoStack.current.push({tracks:drag.beforeTracks,selected:drag.beforeSelected,selectedClipId:drag.beforeClipId});if(arrangementUndoStack.current.length>100)arrangementUndoStack.current.shift();arrangementRedoStack.current=[];refreshArrangementHistory();}
+  arrangementDragRef.current=null;
+ }
  function refreshHistoryState(){setCanUndo(undoStack.current.length>0);setCanRedo(redoStack.current.length>0);}
  function pushUndo(trackId:string,notes:Track['notes'],clipId?:string){
   undoStack.current.push({trackId,clipId,notes:notes.map(note=>({...note}))});
@@ -314,6 +341,7 @@ export default function App() {
   try{
    const loaded=parseProjectJson(await file.text());
    undoStack.current=[];redoStack.current=[];refreshHistoryState();
+   arrangementUndoStack.current=[];arrangementRedoStack.current=[];refreshArrangementHistory();
    setProject(loaded);
    setSelected(loaded.tracks.find(t=>t.kind==='instrument')?.id??loaded.tracks[0]?.id??'');
    setSelectedClipId(loaded.tracks.find(t=>t.kind==='instrument')?.clips?.[0]?.id??'');
@@ -401,7 +429,7 @@ export default function App() {
    {audioUrl&&<audio ref={audio} src={audioUrl} controls className="audio-player" onPlay={()=>setPlaying(true)} onEnded={()=>setPlaying(false)} onPause={()=>setPlaying(false)}/>}
    <div className="section-heading"><div><span className="eyebrow">ARRANGEMENT</span><h2>Session overview</h2></div><span className="muted">{project.tracks.length} tracks · {count} notes</span></div>
    <section className="arrangement panel"><div className="arrangement-scroll"><div className="arrangement-canvas" style={{width:(arrangementZoom*100)+'%'}}><div className="timeline"><span>TRACK</span>{Array.from({length:8},(_,i)=><span key={i}>{String(i+1).padStart(2,'0')}</span>)}</div>{project.tracks.map(t=><div key={t.id} role="group" className={'track-row '+(selected===t.id?'selected':'')}><button type="button" className="track-select" onClick={()=>{setSelected(t.id);setSelectedClipId(t.clips?.[0]?.id??'');}}><span className="track-name"><i style={{background:t.color}}/>{t.name}<small>{t.kind.toUpperCase()}</small></span></button><span className="track-clips">{t.kind==='audio'?<span className="audio-clip">Imported audio · preview</span>:getTrackClips(t).map(clip=><i key={clip.id} role="button" tabIndex={0} aria-label={clip.name+' · beat '+clip.start+' · '+clip.duration+' beats. Drag to move; drag right edge to resize.'} className={'arrangement-clip '+(clip.id===selectedClipId&&selected===t.id?'clip-selected':'')} title={clip.name+' · beat '+clip.start+' · '+clip.duration+' beats'} style={{left:(clip.start/32*100)+'%',width:(clip.duration/32*100)+'%',background:t.color,opacity:.82}} onClick={event=>event.stopPropagation()} onPointerDown={event=>beginClipPointer(event,t.id,clip.id)} onPointerMove={moveClipPointer} onPointerUp={endClipPointer} onPointerCancel={endClipPointer} onKeyDown={event=>{if(event.key==='Enter'||event.key===' '){event.preventDefault();event.stopPropagation();setSelected(t.id);setSelectedClipId(clip.id);}}}/>)}</span></div>)}</div></div><div className="arrangement-foot">Clips contain independent MIDI notes. Drag the body to move; drag the right edge to resize. Clips snap to the selected grid and cannot overlap. Up to 64 clips fit on the 32-beat timeline.</div></section>
-   <section className="clip-toolbar panel">{track?.kind==='instrument'?<select className="clip-select" aria-label="Selected arrangement clip" value={selectedClipId} onChange={e=>setSelectedClipId(e.target.value)}>{getTrackClips(track).map(clip=><option key={clip.id} value={clip.id}>{clip.name} · beat {clip.start}</option>)}</select>:<span className="clip-selection">Select an instrument track</span>}<button className="button ghost" disabled={track?.kind!=='instrument'||getTrackClips(track).length>=MAX_CLIPS_PER_TRACK} onClick={addClip}>＋ Add clip</button><button className="button ghost" disabled={track?.kind!=='instrument'||getTrackClips(track).length>=MAX_CLIPS_PER_TRACK} onClick={duplicateClip}>Duplicate clip</button><button className="button ghost" disabled={track?.kind!=='instrument'||getTrackClips(track).length<=1} onClick={moveClip}>Move clip to first free slot</button><button className="button ghost" disabled={track?.kind!=='instrument'||getTrackClips(track).length<=1} onClick={removeClip}>Remove clip</button><label className="arrangement-zoom">TIMELINE <input aria-label="Arrangement horizontal zoom" type="range" min="1" max="3" step="0.25" value={arrangementZoom} onChange={e=>setArrangementZoom(Number(e.target.value))}/><b>{arrangementZoom.toFixed(2)}×</b></label><div className="loop-range"><label>LOOP START <input aria-label="Loop start beat" type="number" min="0" max={ARRANGEMENT_BEATS-snap} step={snap} value={loopStartBeat} onChange={e=>void updateLoopRange(Number(e.target.value),loopEndBeat)}/></label><label>LOOP END <input aria-label="Loop end beat" type="number" min={snap} max={ARRANGEMENT_BEATS} step={snap} value={loopEndBeat} onChange={e=>void updateLoopRange(loopStartBeat,Number(e.target.value))}/></label></div></section>
+   <section className="clip-toolbar panel">{track?.kind==='instrument'?<select className="clip-select" aria-label="Selected arrangement clip" value={selectedClipId} onChange={e=>setSelectedClipId(e.target.value)}>{getTrackClips(track).map(clip=><option key={clip.id} value={clip.id}>{clip.name} · beat {clip.start}</option>)}</select>:<span className="clip-selection">Select an instrument track</span>}<button className="button ghost" disabled={track?.kind!=='instrument'||getTrackClips(track).length>=MAX_CLIPS_PER_TRACK} onClick={addClip}>＋ Add clip</button><button className="button ghost" disabled={track?.kind!=='instrument'||getTrackClips(track).length>=MAX_CLIPS_PER_TRACK} onClick={duplicateClip}>Duplicate clip</button><button className="button ghost" disabled={track?.kind!=='instrument'||getTrackClips(track).length<=1} onClick={moveClip}>Move clip to first free slot</button><button className="button ghost" disabled={track?.kind!=='instrument'||getTrackClips(track).length<=1} onClick={removeClip}>Remove clip</button><button className="button ghost" disabled={!canUndoArrangement} onClick={undoArrangement} title="Undo arrangement change">Undo arrangement</button><button className="button ghost" disabled={!canRedoArrangement} onClick={redoArrangement} title="Redo arrangement change">Redo arrangement</button><label className="arrangement-zoom">TIMELINE <input aria-label="Arrangement horizontal zoom" type="range" min="1" max="3" step="0.25" value={arrangementZoom} onChange={e=>setArrangementZoom(Number(e.target.value))}/><b>{arrangementZoom.toFixed(2)}×</b></label><div className="loop-range"><label>LOOP START <input aria-label="Loop start beat" type="number" min="0" max={ARRANGEMENT_BEATS-snap} step={snap} value={loopStartBeat} onChange={e=>void updateLoopRange(Number(e.target.value),loopEndBeat)}/></label><label>LOOP END <input aria-label="Loop end beat" type="number" min={snap} max={ARRANGEMENT_BEATS} step={snap} value={loopEndBeat} onChange={e=>void updateLoopRange(loopStartBeat,Number(e.target.value))}/></label></div></section>
    <div className="section-heading mixer-heading"><div><span className="eyebrow">CHANNEL STRIP</span><h2>Track mixer</h2></div><span className="muted">Volume · pan · mute · solo</span></div>
    <section className="mixer panel">{project.tracks.map(t=><div className="mixer-row" key={t.id}>
     <div className="mixer-track"><i style={{background:t.color}}/><strong>{t.name}</strong><small>{t.kind.toUpperCase()}</small></div>
