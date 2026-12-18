@@ -188,6 +188,7 @@ mod tests {
         let mut automated = track();
         automated.volume_automation = vec![
             RenderAutomationPoint { beat: 0.0, value: 0.0 },
+            RenderAutomationPoint { beat: 0.5, value: 0.0 },
             RenderAutomationPoint { beat: 1.0, value: 1.0 },
         ];
         let data = samples(render_wav(request(vec![automated])).unwrap());
