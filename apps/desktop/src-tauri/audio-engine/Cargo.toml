@@ -9,7 +9,11 @@ hound = "3.5"
 
 [features]
 default = []
-realtime = ["dep:cpal"]
+realtime = ["dep:cpal", "dep:arc-swap"]
+
+[dependencies.arc-swap]
+version = "1.7"
+optional = true
 
 [dependencies.cpal]
 version = "0.15"
