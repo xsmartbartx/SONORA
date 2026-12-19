@@ -56,9 +56,9 @@ fn validate_automation(points: &[RenderAutomationPoint], min: f32, max: f32) -> 
 fn evaluate_automation(points: &[RenderAutomationPoint], beat: f64, fallback: f32) -> f32 {
     if points.is_empty() || beat < points[0].beat { return fallback; }
     let next = points.partition_point(|point| point.beat <= beat);
-    let previous = points[next - 1];
+    let previous = &points[next - 1];
     if next >= points.len() { return previous.value; }
-    let following = points[next];
+    let following = &points[next];
     if previous.interpolation == "step" { return previous.value; }
     let span = following.beat - previous.beat;
     if span <= f64::EPSILON { return following.value; }
