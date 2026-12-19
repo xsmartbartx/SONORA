@@ -14,7 +14,7 @@ const MAX_BEATS: f64 = 32.0;
 #[serde(rename_all = "camelCase")]
 pub struct RenderNote { pub pitch: u8, pub start: f64, pub duration: f64, pub velocity: u8 }
 
-#[derive(Debug, Clone, Copy, Deserialize)]
+#[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RenderAutomationPoint {
     pub beat: f64,
