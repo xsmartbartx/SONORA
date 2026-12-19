@@ -395,4 +395,35 @@ mod tests {
         invalid.pan = 2.0;
         assert!(validate(&request(vec![invalid])).is_err());
     }
+
+    #[test]
+    #[ignore = "requires an ALSA output device; CI runs this against the ALSA null PCM"]
+    fn cpal_stream_advances_pauses_seeks_loops_and_accepts_live_automation() {
+        use std::{thread, time::Duration};
+
+        let playback = start_realtime_playback(request(vec![track()])).expect("CPAL stream should start");
+        thread::sleep(Duration::from_millis(100));
+        assert!(playback.position_beats() > 0.0, "playhead should advance while playing");
+
+        playback.set_paused(true);
+        thread::sleep(Duration::from_millis(40));
+        let paused_position = playback.position_beats();
+        thread::sleep(Duration::from_millis(80));
+        assert!((playback.position_beats() - paused_position).abs() < 0.03, "playhead should remain stationary while paused");
+
+        playback.seek_beats(1.0).expect("seek should succeed");
+        assert!((playback.position_beats() - 1.0).abs() < 0.02, "seek should update the native playhead");
+
+        playback.set_loop(true, 0.5, 1.5).expect("valid loop should be accepted");
+        playback.update_automation(
+            0,
+            vec![RenderAutomationPoint { beat: 0.5, value: 0.25, interpolation: "linear".into() }],
+            vec![RenderAutomationPoint { beat: 0.5, value: -0.5, interpolation: "step".into() }],
+        ).expect("live automation should update an active stream");
+
+        playback.set_paused(false);
+        thread::sleep(Duration::from_millis(120));
+        let position = playback.position_beats();
+        assert!((0.5..=1.5).contains(&position), "looped playhead should remain inside the loop range");
+    }
 }
