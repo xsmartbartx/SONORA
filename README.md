@@ -70,3 +70,8 @@ Editable MIDI instrument-track automation lanes now support Volume (0–1) and P
 ## Arrangement 3.7 — Automation curves
 
 Automation points now support **Linear** and **Step** interpolation. The selected mode controls the segment from a point to the next point. Curves are visualized in the lane, persisted in `.sonora.json`, validated on load, and interpreted consistently by offline WAV rendering and CPAL real-time playback. Projects without an interpolation field remain compatible and default to Linear.
+
+
+## Arrangement 3.8 — Automation recording
+
+Automation now provides Read, Write, Touch, and Latch modes. During MIDI playback, Write records the selected track's current Volume or Pan continuously, Touch records while a mixer control is held, and Latch continues after the first interaction until playback stops or the mode changes. Points snap to the current grid and replace points at the same beat. A recording pass is a single arrangement Undo/Redo operation. The project is updated as points are recorded; the active CPAL stream does not hot-swap curves, so recorded automation is heard on the next playback start.
