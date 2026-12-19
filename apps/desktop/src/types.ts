@@ -2,7 +2,7 @@ export type TrackKind = 'instrument' | 'audio';
 export interface MidiNote { id: string; pitch: number; start: number; duration: number; velocity: number }
 export interface MidiClip { id: string; name: string; start: number; duration: number; notes?: MidiNote[] }
 export type AutomationParameter = 'volume' | 'pan';
-export interface AutomationPoint { id: string; beat: number; value: number }
+export interface AutomationPoint { id: string; beat: number; value: number; interpolation?: 'linear' | 'step' }
 export interface TrackAutomation { volume?: AutomationPoint[]; pan?: AutomationPoint[] }
 export interface Track {
   id: string; name: string; kind: TrackKind; color: string; muted: boolean;
