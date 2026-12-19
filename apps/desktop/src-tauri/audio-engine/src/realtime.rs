@@ -96,6 +96,7 @@ fn validate_automation(points: &[RenderAutomationPoint], min: f32, max: f32) -> 
     points.len() <= 256 && points.iter().enumerate().all(|(index, point)| {
         point.beat.is_finite() && (0.0..=MAX_BEATS).contains(&point.beat) &&
         point.value.is_finite() && (min..=max).contains(&point.value) &&
+        (point.interpolation == "linear" || point.interpolation == "step") &&
         (index == 0 || points[index - 1].beat < point.beat)
     })
 }
@@ -106,6 +107,7 @@ fn evaluate_automation(points: &[RenderAutomationPoint], beat: f64, fallback: f3
     let previous = points[next - 1];
     if next >= points.len() { return previous.value; }
     let following = points[next];
+    if previous.interpolation == "step" { return previous.value; }
     let amount = ((beat - previous.beat) / (following.beat - previous.beat)).clamp(0.0, 1.0) as f32;
     previous.value + (following.value - previous.value) * amount
 }
@@ -273,8 +275,18 @@ mod tests {
 
     #[test]
     fn realtime_automation_interpolates_between_points() {
-        let points = vec![RenderAutomationPoint { beat: 0.0, value: 0.0 }, RenderAutomationPoint { beat: 4.0, value: 1.0 }];
+        let points = vec![RenderAutomationPoint { beat: 0.0, value: 0.0, interpolation: "linear".into() }, RenderAutomationPoint { beat: 4.0, value: 1.0, interpolation: "linear".into() }];
         assert!((evaluate_automation(&points, 2.0, 0.8) - 0.5).abs() < 0.0001);
+    }
+
+    #[test]
+    fn realtime_step_automation_holds_previous_value() {
+        let points = vec![
+            RenderAutomationPoint { beat: 0.0, value: -1.0, interpolation: "step".into() },
+            RenderAutomationPoint { beat: 2.0, value: 1.0, interpolation: "linear".into() },
+        ];
+        assert!((evaluate_automation(&points, 1.99, 0.0) + 1.0).abs() < 0.0001);
+        assert!((evaluate_automation(&points, 2.0, 0.0) - 1.0).abs() < 0.0001);
     }
 
     #[test]
