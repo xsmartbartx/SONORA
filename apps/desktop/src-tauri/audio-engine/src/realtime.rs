@@ -43,18 +43,24 @@ pub struct RealtimePlayback {
     playback: Arc<PlaybackData>,
 }
 
+impl PlaybackData {
+    fn update_automation(&self, track_index: usize, volume: Vec<RenderAutomationPoint>, pan: Vec<RenderAutomationPoint>) -> Result<(), String> {
+        if !validate_automation(&volume, 0.0, 1.0) || !validate_automation(&pan, -1.0, 1.0) {
+            return Err("Automation points must be sorted, unique, within 0–32 beats and within their parameter range.".into());
+        }
+        let track = self.automation.get(track_index).ok_or_else(|| "Automation track index is out of range.".to_string())?;
+        track.volume.store(Arc::new(volume));
+        track.pan.store(Arc::new(pan));
+        Ok(())
+    }
+}
+
 impl RealtimePlayback {
     pub fn device_name(&self) -> &str { &self.device_name }
     pub fn is_playing(&self) -> bool { !self.playback.finished.load(Ordering::Acquire) }
     pub fn is_paused(&self) -> bool { self.playback.paused.load(Ordering::Acquire) }
     pub fn update_automation(&self, track_index: usize, volume: Vec<RenderAutomationPoint>, pan: Vec<RenderAutomationPoint>) -> Result<(), String> {
-        if !validate_automation(&volume, 0.0, 1.0) || !validate_automation(&pan, -1.0, 1.0) {
-            return Err("Automation points must be sorted, unique, within 0–32 beats and within their parameter range.".into());
-        }
-        let track = self.playback.automation.get(track_index).ok_or_else(|| "Automation track index is out of range.".to_string())?;
-        track.volume.store(Arc::new(volume));
-        track.pan.store(Arc::new(pan));
-        Ok(())
+        self.playback.update_automation(track_index, volume, pan)
     }
     pub fn set_paused(&self, paused: bool) {
         self.playback.paused.store(paused, Ordering::Release);
@@ -323,6 +329,25 @@ mod tests {
         snapshot.store(Arc::new(vec![RenderAutomationPoint { beat: 0.0, value: 0.9, interpolation: "step".into() }]));
         assert!((previous[0].value - 0.2).abs() < 0.0001);
         assert!((snapshot.load()[0].value - 0.9).abs() < 0.0001);
+    }
+
+    #[test]
+    fn live_automation_update_reaches_existing_voice_snapshot() {
+        let data = build_playback_data(request(vec![track()]), 48_000.0).unwrap();
+        let before = data.voices[0].volume_automation.load_full();
+        assert!((before[0].value - 0.0).abs() < 0.0001 || before.is_empty());
+        data.update_automation(0, vec![RenderAutomationPoint { beat: 0.0, value: 0.35, interpolation: "linear".into() }], vec![RenderAutomationPoint { beat: 0.0, value: -0.5, interpolation: "step".into() }]).unwrap();
+        let current = data.voices[0].volume_automation.load_full();
+        let current_pan = data.voices[0].pan_automation.load_full();
+        assert!((current[0].value - 0.35).abs() < 0.0001);
+        assert!((current_pan[0].value + 0.5).abs() < 0.0001);
+    }
+
+    #[test]
+    fn live_automation_update_rejects_invalid_track_and_curve() {
+        let data = build_playback_data(request(vec![track()]), 48_000.0).unwrap();
+        assert!(data.update_automation(1, vec![], vec![]).is_err());
+        assert!(data.update_automation(0, vec![RenderAutomationPoint { beat: 1.0, value: 1.5, interpolation: "linear".into() }], vec![]).is_err());
     }
 
     #[test]
