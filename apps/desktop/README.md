@@ -64,3 +64,6 @@ Arrangement 3.8 adds automation recording modes: Read, Write, Touch, and Latch. 
 
 
 Arrangement 3.9 adds live automation hot-swapping. Editing or recording Volume/Pan automation sends a validated immutable curve snapshot to the active CPAL session. The audio callback loads snapshots once per output buffer using atomic ArcSwap publication; it does not acquire a mutex or allocate while processing individual samples. Updates become audible during the current playback session without restarting transport.
+
+
+Arrangement 3.9 hardening: live updates are validated at the playback-state boundary and tested against existing voice snapshots, including invalid track indices and out-of-range values. Automation recording is suspended while transport is paused, and the initial recording target falls back to the first MIDI instrument when an audio track is selected.
