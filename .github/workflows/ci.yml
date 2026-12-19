@@ -92,4 +92,4 @@ jobs:
       - name: Test native audio renderer and compile CPAL backend
         run: cargo test --manifest-path apps/desktop/src-tauri/audio-engine/Cargo.toml --features realtime
       - name: Exercise CPAL transport against virtual audio output
-        run: cargo test --manifest-path apps/desktop/src-tauri/audio-engine/Cargo.toml --features realtime cpal_stream_advances_pauses_seeks_loops_and_accepts_live_automation -- --ignored --exact
+        run: cargo test --manifest-path apps/desktop/src-tauri/audio-engine/Cargo.toml --features realtime cpal_stream_advances_pauses_seeks_loops_and_accepts_live_automation -- --ignored
