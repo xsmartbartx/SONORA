@@ -335,7 +335,7 @@ mod tests {
     fn live_automation_update_reaches_existing_voice_snapshot() {
         let data = build_playback_data(request(vec![track()]), 48_000.0).unwrap();
         let before = data.voices[0].volume_automation.load_full();
-        assert!((before[0].value - 0.0).abs() < 0.0001 || before.is_empty());
+        assert!(before.is_empty());
         data.update_automation(0, vec![RenderAutomationPoint { beat: 0.0, value: 0.35, interpolation: "linear".into() }], vec![RenderAutomationPoint { beat: 0.0, value: -0.5, interpolation: "step".into() }]).unwrap();
         let current = data.voices[0].volume_automation.load_full();
         let current_pan = data.voices[0].pan_automation.load_full();
