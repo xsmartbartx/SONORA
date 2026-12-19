@@ -16,7 +16,14 @@ pub struct RenderNote { pub pitch: u8, pub start: f64, pub duration: f64, pub ve
 
 #[derive(Debug, Clone, Copy, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct RenderAutomationPoint { pub beat: f64, pub value: f32 }
+pub struct RenderAutomationPoint {
+    pub beat: f64,
+    pub value: f32,
+    #[serde(default = "default_interpolation")]
+    pub interpolation: String,
+}
+
+fn default_interpolation() -> String { "linear".into() }
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -41,6 +48,7 @@ fn validate_automation(points: &[RenderAutomationPoint], min: f32, max: f32) -> 
     points.len() <= 256 && points.iter().enumerate().all(|(index, point)| {
         point.beat.is_finite() && (0.0..=MAX_BEATS).contains(&point.beat) &&
         point.value.is_finite() && (min..=max).contains(&point.value) &&
+        (point.interpolation == "linear" || point.interpolation == "step") &&
         (index == 0 || points[index - 1].beat < point.beat)
     })
 }
@@ -51,6 +59,7 @@ fn evaluate_automation(points: &[RenderAutomationPoint], beat: f64, fallback: f3
     let previous = points[next - 1];
     if next >= points.len() { return previous.value; }
     let following = points[next];
+    if previous.interpolation == "step" { return previous.value; }
     let span = following.beat - previous.beat;
     if span <= f64::EPSILON { return following.value; }
     let amount = ((beat - previous.beat) / span).clamp(0.0, 1.0) as f32;
@@ -155,19 +164,29 @@ mod tests {
 
     #[test]
     fn automation_interpolates_and_holds_last_value() {
-        let points = vec![RenderAutomationPoint { beat: 2.0, value: 0.2 }, RenderAutomationPoint { beat: 6.0, value: 0.8 }];
+        let points = vec![RenderAutomationPoint { beat: 2.0, value: 0.2, interpolation: "linear".into() }, RenderAutomationPoint { beat: 6.0, value: 0.8, interpolation: "linear".into() }];
         assert!((evaluate_automation(&points, 1.0, 1.0) - 1.0).abs() < 0.0001);
         assert!((evaluate_automation(&points, 4.0, 1.0) - 0.5).abs() < 0.0001);
         assert!((evaluate_automation(&points, 8.0, 1.0) - 0.8).abs() < 0.0001);
     }
 
     #[test]
+    fn step_automation_holds_previous_value_until_next_point() {
+        let points = vec![
+            RenderAutomationPoint { beat: 0.0, value: 0.2, interpolation: "step".into() },
+            RenderAutomationPoint { beat: 4.0, value: 0.9, interpolation: "linear".into() },
+        ];
+        assert!((evaluate_automation(&points, 3.99, 1.0) - 0.2).abs() < 0.0001);
+        assert!((evaluate_automation(&points, 4.0, 1.0) - 0.9).abs() < 0.0001);
+    }
+
+    #[test]
     fn rejects_unsorted_or_out_of_range_automation() {
         let mut invalid = track();
-        invalid.volume_automation = vec![RenderAutomationPoint { beat: 4.0, value: 0.5 }, RenderAutomationPoint { beat: 2.0, value: 0.8 }];
+        invalid.volume_automation = vec![RenderAutomationPoint { beat: 4.0, value: 0.5, interpolation: "linear".into() }, RenderAutomationPoint { beat: 2.0, value: 0.8, interpolation: "linear".into() }];
         assert!(render_wav(request(vec![invalid])).is_err());
         let mut invalid_pan = track();
-        invalid_pan.pan_automation = vec![RenderAutomationPoint { beat: 1.0, value: 2.0 }];
+        invalid_pan.pan_automation = vec![RenderAutomationPoint { beat: 1.0, value: 2.0, interpolation: "linear".into() }];
         assert!(render_wav(request(vec![invalid_pan])).is_err());
     }
 
@@ -187,9 +206,9 @@ mod tests {
     fn volume_automation_changes_rendered_signal_over_time() {
         let mut automated = track();
         automated.volume_automation = vec![
-            RenderAutomationPoint { beat: 0.0, value: 0.0 },
-            RenderAutomationPoint { beat: 0.5, value: 0.0 },
-            RenderAutomationPoint { beat: 1.0, value: 1.0 },
+            RenderAutomationPoint { beat: 0.0, value: 0.0, interpolation: "linear".into() },
+            RenderAutomationPoint { beat: 0.5, value: 0.0, interpolation: "linear".into() },
+            RenderAutomationPoint { beat: 1.0, value: 1.0, interpolation: "linear".into() },
         ];
         let data = samples(render_wav(request(vec![automated])).unwrap());
         assert!(data.chunks_exact(2).take(100).all(|frame| frame[0] == 0 && frame[1] == 0));
