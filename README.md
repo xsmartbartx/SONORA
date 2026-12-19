@@ -80,3 +80,6 @@ Automation now provides Read, Write, Touch, and Latch modes. During MIDI playbac
 ## Arrangement 3.9 — Live automation hot-swap
 
 Automation curve edits and recorded Volume/Pan points are now published to the active CPAL playback session while it is running. Validated immutable snapshots are atomically swapped and loaded once per audio output buffer, avoiding mutex acquisition and per-sample allocation in the callback. Changes are audible without restarting playback.
+
+
+Arrangement 3.9 hardening adds native tests proving that live automation changes reach already-created voices and that invalid track indices/curve values are rejected. Recording pauses with transport, and recording target selection safely falls back to a MIDI instrument track.
