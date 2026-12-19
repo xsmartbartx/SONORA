@@ -73,7 +73,8 @@ function isValidAutomationPoints(value: unknown, min: number, max: number): valu
     isRecord(point) && typeof point.id === 'string' && point.id.length > 0 &&
     typeof point.beat === 'number' && Number.isFinite(point.beat) && point.beat >= 0 && point.beat <= 32 &&
     typeof point.value === 'number' && Number.isFinite(point.value) && point.value >= min && point.value <= max &&
-    (index === 0 || ((value[index - 1] as Record<string, unknown>).beat as number) < point.beat)
+    (index === 0 || ((value[index - 1] as Record<string, unknown>).beat as number) < point.beat) &&
+    (point.interpolation === undefined || point.interpolation === 'linear' || point.interpolation === 'step')
   );
 }
 function isValidAutomation(value: unknown): boolean {
