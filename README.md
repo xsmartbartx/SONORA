@@ -66,3 +66,7 @@ Proportionally stretch or compress a selected beat section by setting its new en
 ## Arrangement 3.6
 
 Editable MIDI instrument-track automation lanes now support Volume (0–1) and Pan (-1–1). Add points by clicking the lane, drag points to edit the curve, or use numeric point controls for precise beat/value entry. Points are stored in .sonora.json, validated on project open, and linearly interpolated in both offline WAV rendering and CPAL real-time playback for MIDI instrument tracks. Imported audio-track automation is not yet connected to the audio preview path. Before the first point, the track's mixer setting is used; after the final point, its value is held.
+
+## Arrangement 3.7 — Automation curves
+
+Automation points now support **Linear** and **Step** interpolation. The selected mode controls the segment from a point to the next point. Curves are visualized in the lane, persisted in `.sonora.json`, validated on load, and interpreted consistently by offline WAV rendering and CPAL real-time playback. Projects without an interpolation field remain compatible and default to Linear.
