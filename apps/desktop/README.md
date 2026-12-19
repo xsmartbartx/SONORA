@@ -61,3 +61,6 @@ Arrangement 3.7 adds per-point Linear and Step interpolation for Volume and Pan 
 
 
 Arrangement 3.8 adds automation recording modes: Read, Write, Touch, and Latch. During MIDI playback, Write continuously samples the selected track's active Volume or Pan value; Touch records only while a mixer control is held; Latch continues recording after the first mixer interaction until playback stops or the mode changes. Samples are quantized to the current arrangement snap grid and replace an existing point at the same beat. Each recording pass is one arrangement Undo/Redo transaction. Recorded automation is committed to the project immediately and is applied by the native audio engine on the next playback start; live curve hot-swapping during an already-running CPAL stream is not yet implemented.
+
+
+Arrangement 3.9 adds live automation hot-swapping. Editing or recording Volume/Pan automation sends a validated immutable curve snapshot to the active CPAL session. The audio callback loads snapshots once per output buffer using atomic ArcSwap publication; it does not acquire a mutex or allocate while processing individual samples. Updates become audible during the current playback session without restarting transport.
