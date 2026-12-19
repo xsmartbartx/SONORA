@@ -1,4 +1,5 @@
 use crate::{RenderAutomationPoint, RenderRequest, MAX_BEATS, MAX_NOTES, MAX_TRACKS};
+use arc_swap::ArcSwap;
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{FromSample, SampleFormat, SizedSample, Stream, StreamConfig};
 use std::sync::{Arc, atomic::{AtomicUsize, Ordering}};
@@ -11,12 +12,18 @@ struct Voice {
     amplitude: f32,
     base_volume: f32,
     base_pan: f32,
-    volume_automation: Arc<Vec<RenderAutomationPoint>>,
-    pan_automation: Arc<Vec<RenderAutomationPoint>>,
+    volume_automation: Arc<ArcSwap<Vec<RenderAutomationPoint>>>,
+    pan_automation: Arc<ArcSwap<Vec<RenderAutomationPoint>>>,
+}
+
+struct TrackAutomationState {
+    volume: Arc<ArcSwap<Vec<RenderAutomationPoint>>>,
+    pan: Arc<ArcSwap<Vec<RenderAutomationPoint>>>,
 }
 
 struct PlaybackData {
     voices: Vec<Voice>,
+    automation: Vec<TrackAutomationState>,
     total_frames: usize,
     sample_rate: f64,
     frame: AtomicUsize,
@@ -40,6 +47,15 @@ impl RealtimePlayback {
     pub fn device_name(&self) -> &str { &self.device_name }
     pub fn is_playing(&self) -> bool { !self.playback.finished.load(Ordering::Acquire) }
     pub fn is_paused(&self) -> bool { self.playback.paused.load(Ordering::Acquire) }
+    pub fn update_automation(&self, track_index: usize, volume: Vec<RenderAutomationPoint>, pan: Vec<RenderAutomationPoint>) -> Result<(), String> {
+        if !validate_automation(&volume, 0.0, 1.0) || !validate_automation(&pan, -1.0, 1.0) {
+            return Err("Automation points must be sorted, unique, within 0–32 beats and within their parameter range.".into());
+        }
+        let track = self.playback.automation.get(track_index).ok_or_else(|| "Automation track index is out of range.".to_string())?;
+        track.volume.store(Arc::new(volume));
+        track.pan.store(Arc::new(pan));
+        Ok(())
+    }
     pub fn set_paused(&self, paused: bool) {
         self.playback.paused.store(paused, Ordering::Release);
     }
@@ -150,10 +166,13 @@ fn build_playback_data(request: RenderRequest, sample_rate: f64) -> Result<Playb
     let normalization = 1.0 / (active_note_count as f32).sqrt();
     let seconds_per_beat = 60.0 / request.bpm;
     let mut voices = Vec::with_capacity(active_note_count);
+    let mut automation = Vec::with_capacity(request.tracks.len());
     let mut max_end = request.duration_beats;
-    for track in active {
-        let volume_automation = Arc::new(track.volume_automation.clone());
-        let pan_automation = Arc::new(track.pan_automation.clone());
+    for track in &request.tracks {
+        let volume_automation = Arc::new(ArcSwap::from(Arc::new(track.volume_automation.clone())));
+        let pan_automation = Arc::new(ArcSwap::from(Arc::new(track.pan_automation.clone())));
+        automation.push(TrackAutomationState { volume: volume_automation.clone(), pan: pan_automation.clone() });
+        if track.muted || (has_solo && !track.solo) { continue; }
         for note in &track.notes {
             let start = note.start * seconds_per_beat;
             let end = (note.start + note.duration) * seconds_per_beat;
@@ -171,7 +190,7 @@ fn build_playback_data(request: RenderRequest, sample_rate: f64) -> Result<Playb
         }
     }
     let total_frames = ((max_end.min(MAX_BEATS) * seconds_per_beat + 0.15) * sample_rate).ceil() as usize;
-    Ok(PlaybackData { voices, total_frames, sample_rate, frame: AtomicUsize::new(0), finished: std::sync::atomic::AtomicBool::new(false), paused: std::sync::atomic::AtomicBool::new(false), bpm: request.bpm, loop_enabled: std::sync::atomic::AtomicBool::new(false), loop_start: AtomicUsize::new(0), loop_end: AtomicUsize::new(total_frames), metronome_enabled: std::sync::atomic::AtomicBool::new(false) })
+    Ok(PlaybackData { voices, automation, total_frames, sample_rate, frame: AtomicUsize::new(0), finished: std::sync::atomic::AtomicBool::new(false), paused: std::sync::atomic::AtomicBool::new(false), bpm: request.bpm, loop_enabled: std::sync::atomic::AtomicBool::new(false), loop_start: AtomicUsize::new(0), loop_end: AtomicUsize::new(total_frames), metronome_enabled: std::sync::atomic::AtomicBool::new(false) })
 }
 
 fn loop_cursor(current: usize, enabled: bool, start: usize, end: usize) -> usize {
@@ -188,9 +207,17 @@ where
     T: SizedSample + FromSample<f32>,
 {
     let data = playback.clone();
+    let mut volume_snapshots: Vec<Arc<Vec<RenderAutomationPoint>>> = Vec::with_capacity(playback.voices.len());
+    let mut pan_snapshots: Vec<Arc<Vec<RenderAutomationPoint>>> = Vec::with_capacity(playback.voices.len());
     device.build_output_stream(
         config,
         move |output: &mut [T], _| {
+            volume_snapshots.clear();
+            pan_snapshots.clear();
+            for voice in &data.voices {
+                volume_snapshots.push(voice.volume_automation.load_full());
+                pan_snapshots.push(voice.pan_automation.load_full());
+            }
             for frame in output.chunks_mut(channels) {
                 if data.paused.load(Ordering::Relaxed) {
                     for sample in frame.iter_mut() { *sample = T::from_sample(0.0); }
@@ -204,7 +231,7 @@ where
                 let mut left = 0.0_f32;
                 let mut right = 0.0_f32;
                 if index < data.total_frames {
-                    for voice in &data.voices {
+                    for (voice_index, voice) in data.voices.iter().enumerate() {
                         if index < voice.start_frame || index >= voice.end_frame + (data.sample_rate * 0.12) as usize { continue; }
                         let elapsed = (index - voice.start_frame) as f64 / data.sample_rate;
                         let release_start = voice.end_frame;
@@ -215,8 +242,8 @@ where
                         let phase = std::f64::consts::TAU * voice.frequency * elapsed;
                         let tone = (phase.sin() + (phase * 2.0).sin() * 0.12) as f32;
                         let beat = index as f64 / data.sample_rate * data.bpm / 60.0;
-                        let volume = evaluate_automation(&voice.volume_automation, beat, voice.base_volume);
-                        let pan = evaluate_automation(&voice.pan_automation, beat, voice.base_pan);
+                        let volume = evaluate_automation(&volume_snapshots[voice_index], beat, voice.base_volume);
+                        let pan = evaluate_automation(&pan_snapshots[voice_index], beat, voice.base_pan);
                         let angle = (pan + 1.0) * std::f32::consts::FRAC_PI_4;
                         let sample = tone * attack * release * voice.amplitude * volume;
                         left += sample * angle.cos();
@@ -287,6 +314,15 @@ mod tests {
         ];
         assert!((evaluate_automation(&points, 1.99, 0.0) + 1.0).abs() < 0.0001);
         assert!((evaluate_automation(&points, 2.0, 0.0) - 1.0).abs() < 0.0001);
+    }
+
+    #[test]
+    fn automation_snapshot_updates_are_visible_to_audio_readers() {
+        let snapshot = ArcSwap::from(Arc::new(vec![RenderAutomationPoint { beat: 0.0, value: 0.2, interpolation: "linear".into() }]));
+        let previous = snapshot.load_full();
+        snapshot.store(Arc::new(vec![RenderAutomationPoint { beat: 0.0, value: 0.9, interpolation: "step".into() }]));
+        assert!((previous[0].value - 0.2).abs() < 0.0001);
+        assert!((snapshot.load()[0].value - 0.9).abs() < 0.0001);
     }
 
     #[test]
