@@ -67,3 +67,6 @@ Arrangement 3.9 adds live automation hot-swapping. Editing or recording Volume/P
 
 
 Arrangement 3.9 hardening: live updates are validated at the playback-state boundary and tested against existing voice snapshots, including invalid track indices and out-of-range values. Automation recording is suspended while transport is paused, and the initial recording target falls back to the first MIDI instrument when an audio track is selected.
+
+
+Automation recording now samples the native CPAL playhead directly at 50 ms intervals rather than relying on the UI's 100 ms display polling. A single in-flight guard prevents overlapping position requests; samples remain quantized to the configured snap grid.
