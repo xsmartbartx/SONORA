@@ -459,6 +459,7 @@ mod tests {
             vec![RenderAutomationPoint { beat: 0.5, value: 0.25, interpolation: "linear".into() }],
             vec![RenderAutomationPoint { beat: 0.5, value: -0.5, interpolation: "step".into() }],
         ).expect("live automation should update an active stream");
+        playback.update_mix(0, 0.4, 0.6).expect("live mixer changes should update an active stream");
 
         playback.set_paused(false);
         thread::sleep(Duration::from_millis(120));
