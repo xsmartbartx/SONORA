@@ -73,3 +73,6 @@ Automation recording now samples the native CPAL playhead directly at 50 ms inte
 
 
 The track mixer now hot-swaps base volume and pan in the active CPAL stream. Atomic snapshots are read once per output buffer, and native tests verify live updates and invalid-value rejection.
+
+
+Mute and Solo now update during active CPAL playback. All MIDI voices remain available in the stream; per-track mute/solo state is atomically snapshotted per output buffer, so toggling a previously muted track does not require restarting playback.
