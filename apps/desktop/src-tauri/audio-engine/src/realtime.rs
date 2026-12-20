@@ -60,8 +60,6 @@ impl PlaybackData {
         let track = self.automation.get(track_index).ok_or_else(|| "Automation track index is out of range.".to_string())?;
         track.volume.store(Arc::new(volume));
         track.pan.store(Arc::new(pan));
-        track.muted.store(Arc::new(muted));
-        track.solo.store(Arc::new(solo));
         Ok(())
     }
 
@@ -72,6 +70,8 @@ impl PlaybackData {
         let track = self.mix.get(track_index).ok_or_else(|| "Mixer track index is out of range.".to_string())?;
         track.volume.store(Arc::new(volume));
         track.pan.store(Arc::new(pan));
+        track.muted.store(Arc::new(muted));
+        track.solo.store(Arc::new(solo));
         Ok(())
     }
 }
