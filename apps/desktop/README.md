@@ -70,3 +70,6 @@ Arrangement 3.9 hardening: live updates are validated at the playback-state boun
 
 
 Automation recording now samples the native CPAL playhead directly at 50 ms intervals rather than relying on the UI's 100 ms display polling. A single in-flight guard prevents overlapping position requests; samples remain quantized to the configured snap grid.
+
+
+The track mixer now hot-swaps base volume and pan in the active CPAL stream. Atomic snapshots are read once per output buffer, and native tests verify live updates and invalid-value rejection.
