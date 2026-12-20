@@ -33,6 +33,7 @@ export default function App() {
  const [touchActive,setTouchActive]=useState(false);
  const [latchActive,setLatchActive]=useState(false);
  const recordingUndoStarted=useRef(false);
+ const recordingSampleInFlight=useRef(false);
  const automationDragRef=useRef<string|null>(null);
  const [snap,setSnap]=useState(0.25);
  const [horizontalZoom,setHorizontalZoom]=useState(1);
@@ -144,10 +145,10 @@ export default function App() {
   const encode=(points:AutomationPoint[]|undefined)=> (points??[]).map(point=>({beat:point.beat,value:point.value,interpolation:point.interpolation??'linear'}));
   void invoke('update_realtime_automation',{trackIndex,volumeAutomation:encode(automation?.volume),panAutomation:encode(automation?.pan)}).catch(error=>console.warn('SONORA live automation update failed:',error));
  }
- function recordAutomationSample(trackId:string,parameter:AutomationParameter,value:number){
+ function recordAutomationSample(trackId:string,parameter:AutomationParameter,value:number,nativeBeat:number){
   const current=project.tracks.find(item=>item.id===trackId);
   if(!current||current.kind!=='instrument')return;
-  const beat=Math.max(0,Math.min(ARRANGEMENT_BEATS,Math.round(playhead/snap)*snap));
+  const beat=Math.max(0,Math.min(ARRANGEMENT_BEATS,Math.round(nativeBeat/snap)*snap));
   const points=current.automation?.[parameter]??[];
   const existing=points.findIndex(point=>Math.abs(point.beat-beat)<0.0001);
   if(existing<0&&points.length>=256)return;
@@ -171,9 +172,16 @@ export default function App() {
   const target=project.tracks.find(item=>item.id===targetId);
   if(!target||target.kind!=='instrument')return;
   const value=automationParameter==='volume'?target.volume:target.pan;
-  const timer=window.setInterval(()=>recordAutomationSample(target.id,automationParameter,value),100);
+  const timer=window.setInterval(()=>{
+   if(recordingSampleInFlight.current)return;
+   recordingSampleInFlight.current=true;
+   void invoke<number>('realtime_preview_position')
+    .then(nativeBeat=>recordAutomationSample(target.id,automationParameter,value,nativeBeat))
+    .catch(error=>console.warn('SONORA automation position sampling failed:',error))
+    .finally(()=>{recordingSampleInFlight.current=false;});
+  },50);
   return ()=>window.clearInterval(timer);
- },[realtimePlaying,realtimePaused,automationMode,touchActive,latchActive,recordingTrackId,selected,automationParameter,playhead,project]);
+ },[realtimePlaying,realtimePaused,automationMode,touchActive,latchActive,recordingTrackId,selected,automationParameter,snap,project]);
  function automationCoordinates(event:ReactPointerEvent<HTMLDivElement>){
   const bounds=event.currentTarget.getBoundingClientRect();
   const beat=Math.max(0,Math.min(ARRANGEMENT_BEATS,(event.clientX-bounds.left)/bounds.width*ARRANGEMENT_BEATS));
