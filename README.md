@@ -83,3 +83,6 @@ Automation curve edits and recorded Volume/Pan points are now published to the a
 
 
 Arrangement 3.9 hardening adds native tests proving that live automation changes reach already-created voices and that invalid track indices/curve values are rejected. Recording pauses with transport, and recording target selection safely falls back to a MIDI instrument track.
+
+
+Automation recording uses native CPAL playhead position samples at 50 ms intervals, independently of display polling, with serialized sampling and snap-grid quantization.
