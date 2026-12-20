@@ -70,6 +70,13 @@ fn update_realtime_automation(track_index: usize, volume_automation: Vec<sonora_
 }
 
 #[tauri::command]
+fn update_realtime_track_mix(track_index: usize, volume: f32, pan: f32, state: State<'_, AudioState>) -> Result<(), String> {
+    let active = state.0.lock().map_err(|_| "Audio state lock is unavailable.".to_string())?;
+    let playback = active.as_ref().ok_or_else(|| "No active playback session.".to_string())?;
+    playback.update_mix(track_index, volume, pan)
+}
+
+#[tauri::command]
 fn set_realtime_metronome(enabled: bool, state: State<'_, AudioState>) -> Result<(), String> {
     let active = state.0.lock().map_err(|_| "Audio state lock is unavailable.".to_string())?;
     let playback = active.as_ref().ok_or_else(|| "No active playback session.".to_string())?;
@@ -104,6 +111,7 @@ fn main() {
             set_realtime_loop,
             set_realtime_metronome,
             update_realtime_automation,
+            update_realtime_track_mix,
             realtime_preview_status
         ])
         .run(tauri::generate_context!())
