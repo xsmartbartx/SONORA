@@ -383,8 +383,8 @@ mod tests {
     fn live_mixer_update_reaches_existing_voice_and_validates_values() {
         let data = build_playback_data(request(vec![track()]), 48_000.0).unwrap();
         data.update_mix(0, 0.35, -0.75).unwrap();
-        assert!((*data.voices[0].base_volume.load() - 0.35).abs() < 0.0001);
-        assert!((*data.voices[0].base_pan.load() + 0.75).abs() < 0.0001);
+        assert!((**data.voices[0].base_volume.load() - 0.35).abs() < 0.0001);
+        assert!((**data.voices[0].base_pan.load() + 0.75).abs() < 0.0001);
         assert!(data.update_mix(1, 0.5, 0.0).is_err());
         assert!(data.update_mix(0, 1.5, 0.0).is_err());
     }
@@ -422,8 +422,8 @@ mod tests {
         solo.pan = 1.0;
         let data = build_playback_data(request(vec![ordinary, solo]), 44_100.0).unwrap();
         assert_eq!(data.voices.len(), 1);
-        assert_eq!(*data.voices[0].base_pan.load(), 1.0);
-        let angle = (*data.voices[0].base_pan.load() + 1.0) * std::f32::consts::FRAC_PI_4;
+        assert_eq!(**data.voices[0].base_pan.load(), 1.0);
+        let angle = (**data.voices[0].base_pan.load() + 1.0) * std::f32::consts::FRAC_PI_4;
         assert!(angle.cos() < 0.0001);
         assert!(angle.sin() > 0.0);
     }
