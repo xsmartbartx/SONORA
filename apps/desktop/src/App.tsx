@@ -161,7 +161,12 @@ export default function App() {
  }
  function handleMixerChange(item:Track,parameter:AutomationParameter,value:number){
   setRecordingTrackId(item.id);
-  update(parameter==='volume'?{...item,volume:value}:{...item,pan:value});
+  const next=parameter==='volume'?{...item,volume:value}:{...item,pan:value};
+  update(next);
+  if(realtimePlaying){
+   const trackIndex=project.tracks.filter(trackItem=>trackItem.kind==='instrument').findIndex(trackItem=>trackItem.id===item.id);
+   if(trackIndex>=0)void invoke('update_realtime_track_mix',{trackIndex,volume:next.volume,pan:next.pan}).catch(error=>console.warn('SONORA live mixer update failed:',error));
+  }
  }
  useEffect(()=>{
   if(!realtimePlaying||realtimePaused)return;
