@@ -10,8 +10,8 @@ struct Voice {
     end_frame: usize,
     frequency: f64,
     amplitude: f32,
-    base_volume: f32,
-    base_pan: f32,
+    base_volume: Arc<ArcSwap<f32>>,
+    base_pan: Arc<ArcSwap<f32>>,
     volume_automation: Arc<ArcSwap<Vec<RenderAutomationPoint>>>,
     pan_automation: Arc<ArcSwap<Vec<RenderAutomationPoint>>>,
 }
@@ -21,9 +21,15 @@ struct TrackAutomationState {
     pan: Arc<ArcSwap<Vec<RenderAutomationPoint>>>,
 }
 
+struct TrackMixState {
+    volume: Arc<ArcSwap<f32>>,
+    pan: Arc<ArcSwap<f32>>,
+}
+
 struct PlaybackData {
     voices: Vec<Voice>,
     automation: Vec<TrackAutomationState>,
+    mix: Vec<TrackMixState>,
     total_frames: usize,
     sample_rate: f64,
     frame: AtomicUsize,
@@ -53,6 +59,16 @@ impl PlaybackData {
         track.pan.store(Arc::new(pan));
         Ok(())
     }
+
+    fn update_mix(&self, track_index: usize, volume: f32, pan: f32) -> Result<(), String> {
+        if !volume.is_finite() || !(0.0..=1.0).contains(&volume) || !pan.is_finite() || !(-1.0..=1.0).contains(&pan) {
+            return Err("Track volume must be 0–1 and pan must be -1–1.".into());
+        }
+        let track = self.mix.get(track_index).ok_or_else(|| "Mixer track index is out of range.".to_string())?;
+        track.volume.store(Arc::new(volume));
+        track.pan.store(Arc::new(pan));
+        Ok(())
+    }
 }
 
 impl RealtimePlayback {
@@ -61,6 +77,9 @@ impl RealtimePlayback {
     pub fn is_paused(&self) -> bool { self.playback.paused.load(Ordering::Acquire) }
     pub fn update_automation(&self, track_index: usize, volume: Vec<RenderAutomationPoint>, pan: Vec<RenderAutomationPoint>) -> Result<(), String> {
         self.playback.update_automation(track_index, volume, pan)
+    }
+    pub fn update_mix(&self, track_index: usize, volume: f32, pan: f32) -> Result<(), String> {
+        self.playback.update_mix(track_index, volume, pan)
     }
     pub fn set_paused(&self, paused: bool) {
         self.playback.paused.store(paused, Ordering::Release);
@@ -173,11 +192,15 @@ fn build_playback_data(request: RenderRequest, sample_rate: f64) -> Result<Playb
     let seconds_per_beat = 60.0 / request.bpm;
     let mut voices = Vec::with_capacity(active_note_count);
     let mut automation = Vec::with_capacity(request.tracks.len());
+    let mut mix = Vec::with_capacity(request.tracks.len());
     let mut max_end = request.duration_beats;
     for track in &request.tracks {
         let volume_automation = Arc::new(ArcSwap::from(Arc::new(track.volume_automation.clone())));
         let pan_automation = Arc::new(ArcSwap::from(Arc::new(track.pan_automation.clone())));
         automation.push(TrackAutomationState { volume: volume_automation.clone(), pan: pan_automation.clone() });
+        let base_volume = Arc::new(ArcSwap::from(Arc::new(track.volume)));
+        let base_pan = Arc::new(ArcSwap::from(Arc::new(track.pan)));
+        mix.push(TrackMixState { volume: base_volume.clone(), pan: base_pan.clone() });
         if track.muted || (has_solo && !track.solo) { continue; }
         for note in &track.notes {
             let start = note.start * seconds_per_beat;
@@ -188,15 +211,15 @@ fn build_playback_data(request: RenderRequest, sample_rate: f64) -> Result<Playb
                 end_frame: (end * sample_rate) as usize,
                 frequency: 440.0 * 2.0_f64.powf((note.pitch as f64 - 69.0) / 12.0),
                 amplitude: (note.velocity as f32 / 127.0) * normalization * 0.24,
-                base_volume: track.volume,
-                base_pan: track.pan,
+                base_volume: base_volume.clone(),
+                base_pan: base_pan.clone(),
                 volume_automation: volume_automation.clone(),
                 pan_automation: pan_automation.clone(),
             });
         }
     }
     let total_frames = ((max_end.min(MAX_BEATS) * seconds_per_beat + 0.15) * sample_rate).ceil() as usize;
-    Ok(PlaybackData { voices, automation, total_frames, sample_rate, frame: AtomicUsize::new(0), finished: std::sync::atomic::AtomicBool::new(false), paused: std::sync::atomic::AtomicBool::new(false), bpm: request.bpm, loop_enabled: std::sync::atomic::AtomicBool::new(false), loop_start: AtomicUsize::new(0), loop_end: AtomicUsize::new(total_frames), metronome_enabled: std::sync::atomic::AtomicBool::new(false) })
+    Ok(PlaybackData { voices, automation, mix, total_frames, sample_rate, frame: AtomicUsize::new(0), finished: std::sync::atomic::AtomicBool::new(false), paused: std::sync::atomic::AtomicBool::new(false), bpm: request.bpm, loop_enabled: std::sync::atomic::AtomicBool::new(false), loop_start: AtomicUsize::new(0), loop_end: AtomicUsize::new(total_frames), metronome_enabled: std::sync::atomic::AtomicBool::new(false) })
 }
 
 fn loop_cursor(current: usize, enabled: bool, start: usize, end: usize) -> usize {
@@ -215,14 +238,20 @@ where
     let data = playback.clone();
     let mut volume_snapshots: Vec<Arc<Vec<RenderAutomationPoint>>> = Vec::with_capacity(playback.voices.len());
     let mut pan_snapshots: Vec<Arc<Vec<RenderAutomationPoint>>> = Vec::with_capacity(playback.voices.len());
+    let mut base_volume_snapshots: Vec<Arc<f32>> = Vec::with_capacity(playback.voices.len());
+    let mut base_pan_snapshots: Vec<Arc<f32>> = Vec::with_capacity(playback.voices.len());
     device.build_output_stream(
         config,
         move |output: &mut [T], _| {
             volume_snapshots.clear();
             pan_snapshots.clear();
+            base_volume_snapshots.clear();
+            base_pan_snapshots.clear();
             for voice in &data.voices {
                 volume_snapshots.push(voice.volume_automation.load_full());
                 pan_snapshots.push(voice.pan_automation.load_full());
+                base_volume_snapshots.push(voice.base_volume.load_full());
+                base_pan_snapshots.push(voice.base_pan.load_full());
             }
             for frame in output.chunks_mut(channels) {
                 if data.paused.load(Ordering::Relaxed) {
@@ -248,8 +277,8 @@ where
                         let phase = std::f64::consts::TAU * voice.frequency * elapsed;
                         let tone = (phase.sin() + (phase * 2.0).sin() * 0.12) as f32;
                         let beat = index as f64 / data.sample_rate * data.bpm / 60.0;
-                        let volume = evaluate_automation(&volume_snapshots[voice_index], beat, voice.base_volume);
-                        let pan = evaluate_automation(&pan_snapshots[voice_index], beat, voice.base_pan);
+                        let volume = evaluate_automation(&volume_snapshots[voice_index], beat, *base_volume_snapshots[voice_index]);
+                        let pan = evaluate_automation(&pan_snapshots[voice_index], beat, *base_pan_snapshots[voice_index]);
                         let angle = (pan + 1.0) * std::f32::consts::FRAC_PI_4;
                         let sample = tone * attack * release * voice.amplitude * volume;
                         left += sample * angle.cos();
@@ -351,6 +380,16 @@ mod tests {
     }
 
     #[test]
+    fn live_mixer_update_reaches_existing_voice_and_validates_values() {
+        let data = build_playback_data(request(vec![track()]), 48_000.0).unwrap();
+        data.update_mix(0, 0.35, -0.75).unwrap();
+        assert!((*data.voices[0].base_volume.load() - 0.35).abs() < 0.0001);
+        assert!((*data.voices[0].base_pan.load() + 0.75).abs() < 0.0001);
+        assert!(data.update_mix(1, 0.5, 0.0).is_err());
+        assert!(data.update_mix(0, 1.5, 0.0).is_err());
+    }
+
+    #[test]
     fn loop_cursor_wraps_at_end_only_when_enabled() {
         assert_eq!(loop_cursor(100, true, 20, 100), 20);
         assert_eq!(loop_cursor(99, true, 20, 100), 99);
@@ -383,8 +422,8 @@ mod tests {
         solo.pan = 1.0;
         let data = build_playback_data(request(vec![ordinary, solo]), 44_100.0).unwrap();
         assert_eq!(data.voices.len(), 1);
-        assert_eq!(data.voices[0].base_pan, 1.0);
-        let angle = (data.voices[0].base_pan + 1.0) * std::f32::consts::FRAC_PI_4;
+        assert_eq!(*data.voices[0].base_pan.load(), 1.0);
+        let angle = (*data.voices[0].base_pan.load() + 1.0) * std::f32::consts::FRAC_PI_4;
         assert!(angle.cos() < 0.0001);
         assert!(angle.sin() > 0.0);
     }
