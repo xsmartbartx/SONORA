@@ -86,3 +86,6 @@ Arrangement 3.9 hardening adds native tests proving that live automation changes
 
 
 Automation recording uses native CPAL playhead position samples at 50 ms intervals, independently of display polling, with serialized sampling and snap-grid quantization.
+
+
+Live mixer volume and pan changes are now propagated to active CPAL playback through validated atomic snapshots; dedicated native tests cover update visibility and invalid values.
