@@ -89,3 +89,6 @@ Automation recording uses native CPAL playhead position samples at 50 ms interva
 
 
 Live mixer volume and pan changes are now propagated to active CPAL playback through validated atomic snapshots; dedicated native tests cover update visibility and invalid values.
+
+
+Real-time mixer mute and solo are hot-swappable in the active CPAL stream. Track voices are retained and gated by atomic per-track mixer snapshots at buffer boundaries, enabling immediate unmute/solo changes without restarting playback.
