@@ -9,4 +9,4 @@ export interface Track {
   volume: number; pan: number; solo: boolean;
   notes: MidiNote[]; clips?: MidiClip[]; audioUrl?: string; automation?: TrackAutomation;
 }
-export interface SonoraProject { schemaVersion: 1; name: string; bpm: number; tracks: Track[]; createdAt: string; updatedAt: string }
+export interface SonoraProject { schemaVersion: 1; name: string; bpm: number; masterVolume: number; tracks: Track[]; createdAt: string; updatedAt: string }
