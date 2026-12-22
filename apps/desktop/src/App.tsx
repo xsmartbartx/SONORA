@@ -576,7 +576,7 @@ export default function App() {
   setRendering(true);
   try{
    const bytes=await invoke<number[]>('render_midi_preview',{request:{
-    bpm:project.bpm,durationBeats:ARRANGEMENT_BEATS,
+    bpm:project.bpm,durationBeats:ARRANGEMENT_BEATS,masterVolume:project.masterVolume,
     tracks:project.tracks.filter(t=>t.kind==='instrument').map(t=>({
      volume:t.volume,pan:t.pan,muted:t.muted,solo:t.solo,
      volumeAutomation:(t.automation?.volume??[]).map(point=>({beat:point.beat,value:point.value})),
