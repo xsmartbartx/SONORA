@@ -78,4 +78,4 @@ The track mixer now hot-swaps base volume and pan in the active CPAL stream. Ato
 Mute and Solo now update during active CPAL playback. All MIDI voices remain available in the stream; per-track mute/solo state is atomically snapshotted per output buffer, so toggling a previously muted track does not require restarting playback.
 
 
-Arrangement 4.1 adds a persistent Master Volume control (0–100%) and a real-time peak meter. Master gain is applied after track summing in both offline WAV rendering and CPAL playback. The peak meter reports the pre-saturation output peak; readings above 100% flag potential clipping before the safety saturation stage. Existing project files default to 85% master level.
+Arrangement 4.1 adds a persistent Master Volume control (0–100%) and a real-time peak meter. Master gain is applied after track summing in both offline WAV rendering and CPAL playback. Peak and RMS meters report pre-saturation output levels; peak readings above 100% flag potential clipping before the safety saturation stage. Existing project files default to 85% master level.
