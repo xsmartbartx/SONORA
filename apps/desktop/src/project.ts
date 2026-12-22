@@ -2,7 +2,7 @@ import type { SonoraProject, Track, MidiNote, AutomationPoint } from './types';
 
 export function createStarterProject(): SonoraProject {
   const now = new Date().toISOString();
-  return { schemaVersion: 1, name: 'Untitled session', bpm: 120, createdAt: now, updatedAt: now, tracks: [
+  return { schemaVersion: 1, name: 'Untitled session', bpm: 120, masterVolume: 0.85, createdAt: now, updatedAt: now, tracks: [
     { id: 'track-drums', name: 'Drum pattern', kind: 'instrument', color: '#b58cff', muted: false, volume: 0.8, pan: 0, solo: false, clips: [{ id: 'clip-drums-a', name: 'Pattern A', start: 0, duration: 16 }], notes: [
       { id: 'n1', pitch: 36, start: 0, duration: 1, velocity: 110 },
       { id: 'n2', pitch: 36, start: 4, duration: 1, velocity: 105 },
@@ -31,6 +31,7 @@ export function parseProjectJson(raw: string): SonoraProject {
   if (!Array.isArray(value.tracks) || !value.tracks.every(isValidTrack)) {
     throw new Error('Projekt zawiera nieprawidłową listę ścieżek lub nut MIDI.');
   }
+  if (value.masterVolume !== undefined && (typeof value.masterVolume !== 'number' || !Number.isFinite(value.masterVolume) || value.masterVolume < 0 || value.masterVolume > 1)) throw new Error('Master volume must be between 0 and 1.');
   if (typeof value.createdAt !== 'string' || typeof value.updatedAt !== 'string') {
     throw new Error('Brak prawidłowych znaczników czasu projektu.');
   }
@@ -41,7 +42,8 @@ export function parseProjectJson(raw: string): SonoraProject {
     pan: typeof track.pan === 'number' && Number.isFinite(track.pan) ? Math.max(-1, Math.min(1, track.pan)) : 0,
     solo: typeof track.solo === 'boolean' ? track.solo : false,
   }));
-  return { ...value, tracks: normalized } as unknown as SonoraProject;
+  const masterVolume = typeof value.masterVolume === 'number' && Number.isFinite(value.masterVolume) ? Math.max(0, Math.min(1, value.masterVolume)) : 0.85;
+  return { ...value, masterVolume, tracks: normalized } as unknown as SonoraProject;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
