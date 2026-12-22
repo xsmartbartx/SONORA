@@ -170,6 +170,11 @@ export default function App() {
   }
  }
  useEffect(()=>{
+  if(!realtimePlaying)return;
+  const timer=window.setInterval(()=>{void invoke<number>('realtime_preview_peak').then(setMasterPeak).catch(()=>setMasterPeak(0));},100);
+  return ()=>window.clearInterval(timer);
+ },[realtimePlaying]);
+ useEffect(()=>{
   if(!realtimePlaying||realtimePaused)return;
   const shouldRecord=automationMode==='write'||(automationMode==='touch'&&touchActive)||(automationMode==='latch'&&latchActive);
   if(!shouldRecord)return;
