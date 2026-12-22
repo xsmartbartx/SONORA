@@ -204,7 +204,7 @@ mod tests {
     }
     #[test]
     fn rejects_invalid_tempo() {
-        assert!(render_wav(RenderRequest { bpm: 0.0, duration_beats: 1.0, tracks: vec![] }).is_err());
+        assert!(render_wav(RenderRequest { bpm: 0.0, duration_beats: 1.0, master_volume: 0.85, tracks: vec![] }).is_err());
     }
     #[test]
     fn volume_automation_changes_rendered_signal_over_time() {
