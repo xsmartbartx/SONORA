@@ -17,6 +17,7 @@ export default function App() {
  const [realtimePlaying,setRealtimePlaying]=useState(false);
  const [realtimePaused,setRealtimePaused]=useState(false);
  const [audioDevice,setAudioDevice]=useState('');
+ const [masterPeak,setMasterPeak]=useState(0);
  const [playhead,setPlayhead]=useState(0);
  const [loopEnabled,setLoopEnabled]=useState(false);
  const [loopStartBeat,setLoopStartBeat]=useState(0);
@@ -513,11 +514,16 @@ export default function App() {
    if(audio.current)audio.current.pause();
   }catch(error){window.alert(error instanceof Error?error.message:'Unable to open project file.');}
  }
+ function updateMasterVolume(value:number){
+  const volume=Math.max(0,Math.min(1,value));
+  setProject(p=>({...p,masterVolume:volume,updatedAt:new Date().toISOString()}));
+  if(realtimePlaying)void invoke('update_realtime_master_volume',{volume}).catch(error=>console.warn('SONORA master volume update failed:',error));
+ }
  async function playRealtime(){
   if(!project.tracks.some(t=>t.kind==='instrument'&&expandTrackNotes(t).length>0))return;
   try{
    const device=await invoke<string>('start_realtime_preview',{request:{
-    bpm:project.bpm,durationBeats:ARRANGEMENT_BEATS,
+    bpm:project.bpm,durationBeats:ARRANGEMENT_BEATS,masterVolume:project.masterVolume,
     tracks:project.tracks.filter(t=>t.kind==='instrument').map(t=>({
      volume:t.volume,pan:t.pan,muted:t.muted,solo:t.solo,
      volumeAutomation:(t.automation?.volume??[]).map(point=>({beat:point.beat,value:point.value,interpolation:point.interpolation??'linear'})),
@@ -525,7 +531,7 @@ export default function App() {
      notes:expandTrackNotes(t).map(n=>({pitch:n.pitch,start:n.start,duration:n.duration,velocity:n.velocity}))
     }))
    }});
-   setAudioDevice(device);setRealtimePlaying(true);setRealtimePaused(false);setPlayhead(0);setRecordingTrackId(project.tracks.find(item=>item.id===selected&&item.kind==='instrument')?.id??project.tracks.find(item=>item.kind==='instrument')?.id??null);setTouchActive(false);setLatchActive(false);recordingUndoStarted.current=false;setLoopEnabled(false);setLoopStartBeat(0);setLoopEndBeat(ARRANGEMENT_BEATS);setMetronomeEnabled(false);
+   setAudioDevice(device);setRealtimePlaying(true);setRealtimePaused(false);setMasterPeak(0);setPlayhead(0);setRecordingTrackId(project.tracks.find(item=>item.id===selected&&item.kind==='instrument')?.id??project.tracks.find(item=>item.kind==='instrument')?.id??null);setTouchActive(false);setLatchActive(false);recordingUndoStarted.current=false;setLoopEnabled(false);setLoopStartBeat(0);setLoopEndBeat(ARRANGEMENT_BEATS);setMetronomeEnabled(false);
   }catch(error){window.alert(error instanceof Error?error.message:'Real-time audio is available in the SONORA desktop application.');}
  }
  async function pauseRealtime(){
@@ -562,7 +568,7 @@ export default function App() {
   catch(error){window.alert(error instanceof Error?error.message:'Could not seek audio playback.');}
  }
  async function stopRealtime(){
-  try{await invoke('stop_realtime_preview');setRealtimePlaying(false);setRealtimePaused(false);setTouchActive(false);setLatchActive(false);recordingTrackId&&setRecordingTrackId(null);recordingUndoStarted.current=false;setPlayhead(0);setLoopEnabled(false);setLoopStartBeat(0);setLoopEndBeat(ARRANGEMENT_BEATS);setMetronomeEnabled(false);}
+  try{await invoke('stop_realtime_preview');setRealtimePlaying(false);setRealtimePaused(false);setMasterPeak(0);setTouchActive(false);setLatchActive(false);recordingTrackId&&setRecordingTrackId(null);recordingUndoStarted.current=false;setPlayhead(0);setLoopEnabled(false);setLoopStartBeat(0);setLoopEndBeat(ARRANGEMENT_BEATS);setMetronomeEnabled(false);}
   catch(error){window.alert(error instanceof Error?error.message:'Could not stop audio playback.');}
  }
  async function renderPreview(){
@@ -599,6 +605,12 @@ export default function App() {
    <section className="clip-toolbar panel">{track?.kind==='instrument'?<select className="clip-select" aria-label="Selected arrangement clip" value={selectedClipId} onChange={e=>setSelectedClipId(e.target.value)}>{getTrackClips(track).map(clip=><option key={clip.id} value={clip.id}>{clip.name} · beat {clip.start}</option>)}</select>:<span className="clip-selection">Select an instrument track</span>}<button className="button ghost" disabled={track?.kind!=='instrument'||getTrackClips(track).length>=MAX_CLIPS_PER_TRACK} onClick={addClip}>＋ Add clip</button><button className="button ghost" disabled={track?.kind!=='instrument'||getTrackClips(track).length>=MAX_CLIPS_PER_TRACK} onClick={duplicateClip}>Duplicate clip</button><button className="button ghost" disabled={track?.kind!=='instrument'||getTrackClips(track).length<=1} onClick={moveClip}>Move clip to first free slot</button><button className="button ghost" disabled={track?.kind!=='instrument'||getTrackClips(track).length<=1} onClick={removeClip}>Remove clip</button><button className="button ghost" disabled={!canUndoArrangement} onClick={undoArrangement} title="Undo arrangement change">Undo arrangement</button><button className="button ghost" disabled={!canRedoArrangement} onClick={redoArrangement} title="Redo arrangement change">Redo arrangement</button><label className="arrangement-zoom">TIMELINE <input aria-label="Arrangement horizontal zoom" type="range" min="1" max="3" step="0.25" value={arrangementZoom} onChange={e=>setArrangementZoom(Number(e.target.value))}/><b>{arrangementZoom.toFixed(2)}×</b></label><div className="loop-range"><label>LOOP START <input aria-label="Loop start beat" type="number" min="0" max={ARRANGEMENT_BEATS-snap} step={snap} value={loopStartBeat} onChange={e=>void updateLoopRange(Number(e.target.value),loopEndBeat)}/></label><label>LOOP END <input aria-label="Loop end beat" type="number" min={snap} max={ARRANGEMENT_BEATS} step={snap} value={loopEndBeat} onChange={e=>void updateLoopRange(loopStartBeat,Number(e.target.value))}/></label></div></section>
    <section className="section-toolbar panel"><div className="section-range"><label>SECTION START <input aria-label="Section start beat" type="number" min="0" max={ARRANGEMENT_BEATS-snap} step={snap} value={sectionStart} onChange={e=>setSectionStart(Math.max(0,Math.min(ARRANGEMENT_BEATS-snap,Number(e.target.value)||0)))}/></label><label>SECTION END <input aria-label="Section end beat" type="number" min={snap} max={ARRANGEMENT_BEATS} step={snap} value={sectionEnd} onChange={e=>setSectionEnd(Math.max(sectionStart+snap,Math.min(ARRANGEMENT_BEATS,Number(e.target.value)||sectionStart+snap)))}/></label><span className="muted">{Math.max(0,sectionEnd-sectionStart).toFixed(2)} beats selected</span></div><label className="section-destination">DESTINATION START <input aria-label="Section destination start beat" type="number" min="0" max={ARRANGEMENT_BEATS-(sectionEnd-sectionStart)} step={snap} value={sectionDestinationStart} onChange={e=>setSectionDestinationStart(Math.max(0,Math.min(ARRANGEMENT_BEATS-(sectionEnd-sectionStart),Number(e.target.value)||0)))}/></label><button className="button ghost" disabled={sectionEnd<=sectionStart||sectionDestinationStart+(sectionEnd-sectionStart)>ARRANGEMENT_BEATS} onClick={moveSection}>Move section →</button><label className="section-destination">NEW SECTION END <input aria-label="Stretched section end beat" type="number" min={sectionStart+snap} max={ARRANGEMENT_BEATS} step={snap} value={sectionNewEnd} onChange={e=>setSectionNewEnd(Math.max(sectionStart+snap,Math.min(ARRANGEMENT_BEATS,Number(e.target.value)||sectionStart+snap)))}/></label><button className="button ghost" disabled={sectionEnd<=sectionStart||sectionNewEnd<=sectionStart||sectionNewEnd>ARRANGEMENT_BEATS} onClick={stretchSection}>Stretch / compress section</button><button className="button ghost" disabled={sectionEnd<=sectionStart||sectionEnd+(sectionEnd-sectionStart)>ARRANGEMENT_BEATS} onClick={duplicateSection}>Duplicate section →</button><button className="button ghost" disabled={sectionEnd<=sectionStart} onClick={()=>void loopSelectedSection()}>Loop selected section</button></section>
    <div className="section-heading mixer-heading"><div><span className="eyebrow">CHANNEL STRIP</span><h2>Track mixer</h2></div><span className="muted">Volume · pan · mute · solo</span></div>
+   <section className="master-bus panel">
+    <div className="master-bus-title"><span className="eyebrow">OUTPUT STAGE</span><strong>MASTER</strong></div>
+    <label className="master-volume-control"><span>MASTER VOLUME <b>{Math.round(project.masterVolume*100)}%</b></span><input aria-label="Master output volume" type="range" min="0" max="1" step="0.01" value={project.masterVolume} onChange={e=>updateMasterVolume(Number(e.target.value))}/></label>
+    <div className="master-meter" role="meter" aria-label="Master peak level" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.min(100,Math.round(masterPeak*100))}><span>PEAK</span><div className="master-meter-track"><i className={masterPeak>1?'clipping':''} style={{width:Math.min(100,masterPeak*100)+'%'}}/></div><b className={masterPeak>1?'clipping':''}>{Math.round(masterPeak*100)}%</b></div>
+    <small>Peak is measured before the output safety saturation stage. Red indicates signal above 0 dBFS.</small>
+   </section>
    <section className="mixer panel">{project.tracks.map(t=><div className="mixer-row" key={t.id}>
     <div className="mixer-track"><i style={{background:t.color}}/><strong>{t.name}</strong><small>{t.kind.toUpperCase()}</small></div>
     <label className="mixer-control"><span>VOL <b>{Math.round(t.volume*100)}%</b></span><input aria-label={t.name+' volume'} type="range" min="0" max="1" step="0.01" value={t.volume} onPointerDown={()=>{setRecordingTrackId(t.id);if(automationMode==='touch')setTouchActive(true);if(automationMode==='latch')setLatchActive(true);}} onPointerUp={()=>setTouchActive(false)} onPointerCancel={()=>setTouchActive(false)} onChange={e=>handleMixerChange(t,'volume',Number(e.target.value))}/></label>
