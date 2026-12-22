@@ -2,7 +2,7 @@ use crate::{RenderAutomationPoint, RenderRequest, MAX_BEATS, MAX_NOTES, MAX_TRAC
 use arc_swap::ArcSwap;
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{FromSample, SampleFormat, SizedSample, Stream, StreamConfig};
-use std::sync::{Arc, atomic::{AtomicUsize, Ordering}};
+use std::sync::{Arc, atomic::{AtomicU32, AtomicUsize, Ordering}};
 
 #[derive(Clone)]
 struct Voice {
@@ -43,6 +43,8 @@ struct PlaybackData {
     loop_start: AtomicUsize,
     loop_end: AtomicUsize,
     metronome_enabled: std::sync::atomic::AtomicBool,
+    master_volume: Arc<ArcSwap<f32>>,
+    peak_level: AtomicU32,
 }
 
 /// Owns the CPAL stream. Keep this value alive while playback should continue.
@@ -60,6 +62,12 @@ impl PlaybackData {
         let track = self.automation.get(track_index).ok_or_else(|| "Automation track index is out of range.".to_string())?;
         track.volume.store(Arc::new(volume));
         track.pan.store(Arc::new(pan));
+        Ok(())
+    }
+
+    fn update_master_volume(&self, volume: f32) -> Result<(), String> {
+        if !volume.is_finite() || !(0.0..=1.0).contains(&volume) { return Err("Master volume must be between 0 and 1.".into()); }
+        self.master_volume.store(Arc::new(volume));
         Ok(())
     }
 
@@ -83,6 +91,8 @@ impl RealtimePlayback {
     pub fn update_automation(&self, track_index: usize, volume: Vec<RenderAutomationPoint>, pan: Vec<RenderAutomationPoint>) -> Result<(), String> {
         self.playback.update_automation(track_index, volume, pan)
     }
+    pub fn update_master_volume(&self, volume: f32) -> Result<(), String> { self.playback.update_master_volume(volume) }
+    pub fn take_peak_level(&self) -> f32 { f32::from_bits(self.playback.peak_level.swap(0, Ordering::AcqRel)) }
     pub fn update_mix(&self, track_index: usize, volume: f32, pan: f32, muted: bool, solo: bool) -> Result<(), String> {
         self.playback.update_mix(track_index, volume, pan, muted, solo)
     }
@@ -224,7 +234,7 @@ fn build_playback_data(request: RenderRequest, sample_rate: f64) -> Result<Playb
         }
     }
     let total_frames = ((max_end.min(MAX_BEATS) * seconds_per_beat + 0.15) * sample_rate).ceil() as usize;
-    Ok(PlaybackData { voices, automation, mix, total_frames, sample_rate, frame: AtomicUsize::new(0), finished: std::sync::atomic::AtomicBool::new(false), paused: std::sync::atomic::AtomicBool::new(false), bpm: request.bpm, loop_enabled: std::sync::atomic::AtomicBool::new(false), loop_start: AtomicUsize::new(0), loop_end: AtomicUsize::new(total_frames), metronome_enabled: std::sync::atomic::AtomicBool::new(false) })
+    Ok(PlaybackData { voices, automation, mix, total_frames, sample_rate, frame: AtomicUsize::new(0), finished: std::sync::atomic::AtomicBool::new(false), paused: std::sync::atomic::AtomicBool::new(false), bpm: request.bpm, loop_enabled: std::sync::atomic::AtomicBool::new(false), loop_start: AtomicUsize::new(0), loop_end: AtomicUsize::new(total_frames), metronome_enabled: std::sync::atomic::AtomicBool::new(false), master_volume: Arc::new(ArcSwap::from(Arc::new(request.master_volume))), peak_level: AtomicU32::new(0) })
 }
 
 fn loop_cursor(current: usize, enabled: bool, start: usize, end: usize) -> usize {
@@ -247,6 +257,7 @@ where
     let mut base_pan_snapshots: Vec<Arc<f32>> = Vec::with_capacity(playback.voices.len());
     let mut muted_snapshots: Vec<Arc<bool>> = Vec::with_capacity(playback.mix.len());
     let mut solo_snapshots: Vec<Arc<bool>> = Vec::with_capacity(playback.mix.len());
+    let mut master_volume_snapshot = playback.master_volume.load_full();
     device.build_output_stream(
         config,
         move |output: &mut [T], _| {
@@ -260,6 +271,7 @@ where
                 base_volume_snapshots.push(voice.base_volume.load_full());
                 base_pan_snapshots.push(voice.base_pan.load_full());
             }
+            master_volume_snapshot = data.master_volume.load_full();
             muted_snapshots.clear();
             solo_snapshots.clear();
             for track in &data.mix {
@@ -317,6 +329,10 @@ where
                         }
                     }
                 }
+                left *= *master_volume_snapshot;
+                right *= *master_volume_snapshot;
+                let peak = left.abs().max(right.abs());
+                data.peak_level.fetch_max(peak.to_bits(), Ordering::Relaxed);
                 let left = left.tanh();
                 let right = right.tanh();
                 for (channel, sample) in frame.iter_mut().enumerate() {
@@ -347,7 +363,7 @@ mod tests {
     }
 
     fn request(tracks: Vec<RenderTrack>) -> RenderRequest {
-        RenderRequest { bpm: 120.0, duration_beats: 4.0, tracks }
+        RenderRequest { bpm: 120.0, duration_beats: 4.0, master_volume: 0.85, tracks }
     }
 
     #[test]
@@ -392,6 +408,15 @@ mod tests {
         let data = build_playback_data(request(vec![track()]), 48_000.0).unwrap();
         assert!(data.update_automation(1, vec![], vec![]).is_err());
         assert!(data.update_automation(0, vec![RenderAutomationPoint { beat: 1.0, value: 1.5, interpolation: "linear".into() }], vec![]).is_err());
+    }
+
+    #[test]
+    fn master_volume_updates_are_validated_and_visible() {
+        let data = build_playback_data(request(vec![track()]), 48_000.0).unwrap();
+        assert!((**data.master_volume.load() - 0.85).abs() < 0.0001);
+        data.update_master_volume(0.4).unwrap();
+        assert!((**data.master_volume.load() - 0.4).abs() < 0.0001);
+        assert!(data.update_master_volume(1.1).is_err());
     }
 
     #[test]
@@ -479,6 +504,7 @@ mod tests {
             vec![RenderAutomationPoint { beat: 0.5, value: -0.5, interpolation: "step".into() }],
         ).expect("live automation should update an active stream");
         playback.update_mix(0, 0.4, 0.6, false, false).expect("live mixer changes should update an active stream");
+        playback.update_master_volume(0.65).expect("master gain should update during playback");
 
         playback.set_paused(false);
         thread::sleep(Duration::from_millis(120));
