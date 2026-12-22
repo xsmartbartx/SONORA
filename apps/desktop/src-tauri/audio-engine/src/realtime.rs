@@ -45,6 +45,7 @@ struct PlaybackData {
     metronome_enabled: std::sync::atomic::AtomicBool,
     master_volume: Arc<ArcSwap<f32>>,
     peak_level: AtomicU32,
+    rms_level: AtomicU32,
 }
 
 /// Owns the CPAL stream. Keep this value alive while playback should continue.
@@ -93,6 +94,7 @@ impl RealtimePlayback {
     }
     pub fn update_master_volume(&self, volume: f32) -> Result<(), String> { self.playback.update_master_volume(volume) }
     pub fn take_peak_level(&self) -> f32 { f32::from_bits(self.playback.peak_level.swap(0, Ordering::AcqRel)) }
+    pub fn take_rms_level(&self) -> f32 { f32::from_bits(self.playback.rms_level.load(Ordering::Acquire)) }
     pub fn update_mix(&self, track_index: usize, volume: f32, pan: f32, muted: bool, solo: bool) -> Result<(), String> {
         self.playback.update_mix(track_index, volume, pan, muted, solo)
     }
@@ -234,7 +236,7 @@ fn build_playback_data(request: RenderRequest, sample_rate: f64) -> Result<Playb
         }
     }
     let total_frames = ((max_end.min(MAX_BEATS) * seconds_per_beat + 0.15) * sample_rate).ceil() as usize;
-    Ok(PlaybackData { voices, automation, mix, total_frames, sample_rate, frame: AtomicUsize::new(0), finished: std::sync::atomic::AtomicBool::new(false), paused: std::sync::atomic::AtomicBool::new(false), bpm: request.bpm, loop_enabled: std::sync::atomic::AtomicBool::new(false), loop_start: AtomicUsize::new(0), loop_end: AtomicUsize::new(total_frames), metronome_enabled: std::sync::atomic::AtomicBool::new(false), master_volume: Arc::new(ArcSwap::from(Arc::new(request.master_volume))), peak_level: AtomicU32::new(0) })
+    Ok(PlaybackData { voices, automation, mix, total_frames, sample_rate, frame: AtomicUsize::new(0), finished: std::sync::atomic::AtomicBool::new(false), paused: std::sync::atomic::AtomicBool::new(false), bpm: request.bpm, loop_enabled: std::sync::atomic::AtomicBool::new(false), loop_start: AtomicUsize::new(0), loop_end: AtomicUsize::new(total_frames), metronome_enabled: std::sync::atomic::AtomicBool::new(false), master_volume: Arc::new(ArcSwap::from(Arc::new(request.master_volume))), peak_level: AtomicU32::new(0), rms_level: AtomicU32::new(0) })
 }
 
 fn loop_cursor(current: usize, enabled: bool, start: usize, end: usize) -> usize {
@@ -278,6 +280,8 @@ where
                 solo_snapshots.push(track.solo.load_full());
             }
             let has_solo = solo_snapshots.iter().enumerate().any(|(index, solo)| **solo && !*muted_snapshots[index]);
+            let mut sum_squares = 0.0_f32;
+            let mut measured_samples = 0_u32;
             for frame in output.chunks_mut(channels) {
                 if data.paused.load(Ordering::Relaxed) {
                     for sample in frame.iter_mut() { *sample = T::from_sample(0.0); }
@@ -332,6 +336,8 @@ where
                 right *= *master_volume_snapshot;
                 let peak = left.abs().max(right.abs());
                 data.peak_level.fetch_max(peak.to_bits(), Ordering::Relaxed);
+                sum_squares += left * left + right * right;
+                measured_samples += 2;
                 let left = left.tanh();
                 let right = right.tanh();
                 for (channel, sample) in frame.iter_mut().enumerate() {
@@ -341,6 +347,9 @@ where
                         else { 0.0 };
                     *sample = T::from_sample(value);
                 }
+            }
+            if measured_samples > 0 {
+                data.rms_level.store((sum_squares / measured_samples as f32).sqrt().to_bits(), Ordering::Release);
             }
         },
         |error| eprintln!("SONORA audio stream error: {error}"),
