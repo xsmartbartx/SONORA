@@ -18,6 +18,7 @@ export default function App() {
  const [realtimePaused,setRealtimePaused]=useState(false);
  const [audioDevice,setAudioDevice]=useState('');
  const [masterPeak,setMasterPeak]=useState(0);
+ const [masterRms,setMasterRms]=useState(0);
  const [playhead,setPlayhead]=useState(0);
  const [loopEnabled,setLoopEnabled]=useState(false);
  const [loopStartBeat,setLoopStartBeat]=useState(0);
@@ -171,7 +172,7 @@ export default function App() {
  }
  useEffect(()=>{
   if(!realtimePlaying)return;
-  const timer=window.setInterval(()=>{void invoke<number>('realtime_preview_peak').then(setMasterPeak).catch(()=>setMasterPeak(0));},100);
+  const timer=window.setInterval(()=>{void invoke<number>('realtime_preview_peak').then(setMasterPeak).catch(()=>setMasterPeak(0));void invoke<number>('realtime_preview_rms').then(setMasterRms).catch(()=>setMasterRms(0));},100);
   return ()=>window.clearInterval(timer);
  },[realtimePlaying]);
  useEffect(()=>{
@@ -536,7 +537,7 @@ export default function App() {
      notes:expandTrackNotes(t).map(n=>({pitch:n.pitch,start:n.start,duration:n.duration,velocity:n.velocity}))
     }))
    }});
-   setAudioDevice(device);setRealtimePlaying(true);setRealtimePaused(false);setMasterPeak(0);setPlayhead(0);setRecordingTrackId(project.tracks.find(item=>item.id===selected&&item.kind==='instrument')?.id??project.tracks.find(item=>item.kind==='instrument')?.id??null);setTouchActive(false);setLatchActive(false);recordingUndoStarted.current=false;setLoopEnabled(false);setLoopStartBeat(0);setLoopEndBeat(ARRANGEMENT_BEATS);setMetronomeEnabled(false);
+   setAudioDevice(device);setRealtimePlaying(true);setRealtimePaused(false);setMasterPeak(0);setMasterRms(0);setPlayhead(0);setRecordingTrackId(project.tracks.find(item=>item.id===selected&&item.kind==='instrument')?.id??project.tracks.find(item=>item.kind==='instrument')?.id??null);setTouchActive(false);setLatchActive(false);recordingUndoStarted.current=false;setLoopEnabled(false);setLoopStartBeat(0);setLoopEndBeat(ARRANGEMENT_BEATS);setMetronomeEnabled(false);
   }catch(error){window.alert(error instanceof Error?error.message:'Real-time audio is available in the SONORA desktop application.');}
  }
  async function pauseRealtime(){
@@ -614,7 +615,7 @@ export default function App() {
     <div className="master-bus-title"><span className="eyebrow">OUTPUT STAGE</span><strong>MASTER</strong></div>
     <label className="master-volume-control"><span>MASTER VOLUME <b>{Math.round(project.masterVolume*100)}%</b></span><input aria-label="Master output volume" type="range" min="0" max="1" step="0.01" value={project.masterVolume} onChange={e=>updateMasterVolume(Number(e.target.value))}/></label>
     <div className="master-meter" role="meter" aria-label="Master peak level" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.min(100,Math.round(masterPeak*100))}><span>PEAK</span><div className="master-meter-track"><i className={masterPeak>1?'clipping':''} style={{width:Math.min(100,masterPeak*100)+'%'}}/></div><b className={masterPeak>1?'clipping':''}>{Math.round(masterPeak*100)}%</b></div>
-    <small>Peak is measured before the output safety saturation stage. Red indicates signal above 0 dBFS.</small>
+    <div className="master-rms"><span>RMS</span><b>{Math.round(masterRms*100)}%</b></div><small>Peak and RMS are measured before the output safety saturation stage. Red indicates signal above 0 dBFS.</small>
    </section>
    <section className="mixer panel">{project.tracks.map(t=><div className="mixer-row" key={t.id}>
     <div className="mixer-track"><i style={{background:t.color}}/><strong>{t.name}</strong><small>{t.kind.toUpperCase()}</small></div>
