@@ -68,7 +68,8 @@ fn evaluate_automation(points: &[RenderAutomationPoint], beat: f64, fallback: f3
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct RenderRequest { pub bpm: f64, pub duration_beats: f64, pub tracks: Vec<RenderTrack> }
+pub struct RenderRequest { pub bpm: f64, pub duration_beats: f64, #[serde(default = "default_master_volume")] pub master_volume: f32, pub tracks: Vec<RenderTrack> }
+fn default_master_volume() -> f32 { 0.85 }
 
 /// Offline stereo renderer with per-track gain, equal-power pan, mute and solo.
 pub fn render_wav(request: RenderRequest) -> Result<Vec<u8>, String> {
@@ -78,6 +79,7 @@ pub fn render_wav(request: RenderRequest) -> Result<Vec<u8>, String> {
     if !request.duration_beats.is_finite() || request.duration_beats <= 0.0 || request.duration_beats > MAX_BEATS {
         return Err("Preview duration must be between 0 and 32 beats.".into());
     }
+    if !request.master_volume.is_finite() || !(0.0..=1.0).contains(&request.master_volume) { return Err("Master volume must be between 0 and 1.".into()); }
     if request.tracks.len() > MAX_TRACKS { return Err("A session can contain at most 32 rendered tracks.".into()); }
     let total_notes = request.tracks.iter().map(|track| track.notes.len()).sum::<usize>();
     if total_notes > MAX_NOTES { return Err("A session can contain at most 512 notes.".into()); }
@@ -141,6 +143,8 @@ pub fn render_wav(request: RenderRequest) -> Result<Vec<u8>, String> {
                     right += sample * right_gain;
                 }
             }
+            left *= request.master_volume;
+            right *= request.master_volume;
             let left_sample = (left.tanh() * i16::MAX as f32) as i16;
             let right_sample = (right.tanh() * i16::MAX as f32) as i16;
             writer.write_sample(left_sample).map_err(|e| format!("WAV write failed: {e}"))?;
@@ -156,7 +160,7 @@ mod tests {
     use super::*;
     fn note() -> RenderNote { RenderNote { pitch: 60, start: 0.0, duration: 0.8, velocity: 100 } }
     fn track() -> RenderTrack { RenderTrack { notes: vec![note()], volume: 1.0, pan: 0.0, muted: false, solo: false, volume_automation: vec![], pan_automation: vec![] } }
-    fn request(tracks: Vec<RenderTrack>) -> RenderRequest { RenderRequest { bpm: 120.0, duration_beats: 1.0, tracks } }
+    fn request(tracks: Vec<RenderTrack>) -> RenderRequest { RenderRequest { bpm: 120.0, duration_beats: 1.0, master_volume: 0.85, tracks } }
     fn samples(wav: Vec<u8>) -> Vec<i16> {
         let mut reader = hound::WavReader::new(Cursor::new(wav)).unwrap();
         reader.samples::<i16>().map(Result::unwrap).collect()
