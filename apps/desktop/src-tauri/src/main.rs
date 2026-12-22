@@ -90,6 +90,12 @@ fn realtime_preview_peak(state: State<'_, AudioState>) -> Result<f32, String> {
 }
 
 #[tauri::command]
+fn realtime_preview_rms(state: State<'_, AudioState>) -> Result<f32, String> {
+    let active = state.0.lock().map_err(|_| "Audio state lock is unavailable.".to_string())?;
+    Ok(active.as_ref().map(RealtimePlayback::take_rms_level).unwrap_or(0.0))
+}
+
+#[tauri::command]
 fn set_realtime_metronome(enabled: bool, state: State<'_, AudioState>) -> Result<(), String> {
     let active = state.0.lock().map_err(|_| "Audio state lock is unavailable.".to_string())?;
     let playback = active.as_ref().ok_or_else(|| "No active playback session.".to_string())?;
@@ -127,6 +133,7 @@ fn main() {
             update_realtime_track_mix,
             update_realtime_master_volume,
             realtime_preview_peak,
+            realtime_preview_rms,
             realtime_preview_status
         ])
         .run(tauri::generate_context!())
