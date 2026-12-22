@@ -96,4 +96,4 @@ Real-time mixer mute and solo are hot-swappable in the active CPAL stream. Track
 
 ## Arrangement 4.1 — Master output
 
-A persistent Master Volume control is applied after track summing in both offline WAV export and real-time CPAL playback. The live peak meter reports pre-saturation output level and flags values above 0 dBFS. Older project files migrate to an 85% master setting.
+A persistent Master Volume control is applied after track summing in both offline WAV export and real-time CPAL playback. Live peak and RMS meters report pre-saturation output levels; peak values above 0 dBFS are flagged as potential clipping. Older project files migrate to an 85% master setting.
