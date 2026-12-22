@@ -220,6 +220,29 @@ mod tests {
     }
 
     #[test]
+    fn master_volume_controls_offline_output_level() {
+        let mut silent = request(vec![track()]);
+        silent.master_volume = 0.0;
+        assert!(samples(render_wav(silent).unwrap()).iter().all(|sample| *sample == 0));
+
+        let mut reduced = request(vec![track()]);
+        reduced.master_volume = 0.35;
+        let reduced_peak = samples(render_wav(reduced).unwrap()).iter().map(|sample| sample.unsigned_abs()).max().unwrap();
+
+        let mut normal = request(vec![track()]);
+        normal.master_volume = 0.85;
+        let normal_peak = samples(render_wav(normal).unwrap()).iter().map(|sample| sample.unsigned_abs()).max().unwrap();
+        assert!(reduced_peak < normal_peak);
+    }
+
+    #[test]
+    fn rejects_invalid_master_volume() {
+        let mut invalid = request(vec![track()]);
+        invalid.master_volume = 1.01;
+        assert!(render_wav(invalid).is_err());
+    }
+
+    #[test]
     fn muted_track_renders_silence() {
         let mut muted = track(); muted.muted = true;
         assert!(samples(render_wav(request(vec![muted])).unwrap()).iter().all(|sample| *sample == 0));
