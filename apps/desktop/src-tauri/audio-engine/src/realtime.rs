@@ -257,7 +257,6 @@ where
     let mut base_pan_snapshots: Vec<Arc<f32>> = Vec::with_capacity(playback.voices.len());
     let mut muted_snapshots: Vec<Arc<bool>> = Vec::with_capacity(playback.mix.len());
     let mut solo_snapshots: Vec<Arc<bool>> = Vec::with_capacity(playback.mix.len());
-    let mut master_volume_snapshot = playback.master_volume.load_full();
     device.build_output_stream(
         config,
         move |output: &mut [T], _| {
@@ -271,7 +270,7 @@ where
                 base_volume_snapshots.push(voice.base_volume.load_full());
                 base_pan_snapshots.push(voice.base_pan.load_full());
             }
-            master_volume_snapshot = data.master_volume.load_full();
+            let master_volume_snapshot = data.master_volume.load_full();
             muted_snapshots.clear();
             solo_snapshots.clear();
             for track in &data.mix {
