@@ -92,3 +92,8 @@ Live mixer volume and pan changes are now propagated to active CPAL playback thr
 
 
 Real-time mixer mute and solo are hot-swappable in the active CPAL stream. Track voices are retained and gated by atomic per-track mixer snapshots at buffer boundaries, enabling immediate unmute/solo changes without restarting playback.
+
+
+## Arrangement 4.1 — Master output
+
+A persistent Master Volume control is applied after track summing in both offline WAV export and real-time CPAL playback. The live peak meter reports pre-saturation output level and flags values above 0 dBFS. Older project files migrate to an 85% master setting.
